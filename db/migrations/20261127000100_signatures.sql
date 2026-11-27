@@ -126,6 +126,8 @@ create table public.signature_signers (
   token_hash char(64) unique check (token_hash ~ '^[0-9a-f]{64}$'),
   token_expires_at timestamptz,
   token_verified_at timestamptz,
+  -- Firmó o rechazó con este enlace: ya no vale para firmar, pero sí para ver y descargar la copia firmada hasta que caduque.
+  token_used_at timestamptz,
   failed_attempts smallint not null default 0,
   link_sent_at timestamptz,
   link_channel varchar(10) check (link_channel in ('whatsapp', 'email', 'sms', 'copy', 'other')),
@@ -374,7 +376,7 @@ begin
   v_expires := least(now() + make_interval(days => (select t.signature_link_days from public.tenants t where t.id = v_tenant)),
                      v_s.request_expires_at);
   update public.signature_signers
-     set token_hash = p_token_hash, token_expires_at = v_expires, token_verified_at = null, failed_attempts = 0
+     set token_hash = p_token_hash, token_expires_at = v_expires, token_verified_at = null, token_used_at = null, failed_attempts = 0
    where tenant_id = v_tenant and id = p_signer_id;
   perform private.signature_add_evidence(v_tenant, v_s.signature_request_id, p_signer_id, 'link_created', p_ip, p_user_agent,
                                          null, null, null, null, jsonb_build_object('expiresAt', v_expires));
@@ -393,18 +395,24 @@ declare
   v_s record;
   v_waiting text;
   v_status text;
+  v_pending text;
 begin
   select g.id as signer_id, g.tenant_id, g.signature_request_id, g.position, g.role, g.signer_name, g.status as signer_status,
          g.token_expires_at, g.token_verified_at, g.failed_attempts, r.status, r.kind, r.title, r.document_sha256,
          r.acceptance_text, r.ordered, r.expires_at, d.storage_path, d.name as document_name,
-         coalesce(lp.trade_name, co.name) as ett_name
+         coalesce(lp.trade_name, co.name) as ett_name, g.token_used_at, sd.storage_path as signed_storage_path,
+         sd.name as signed_document_name, r.signed_document_sha256, cl.legal_name as client_name, q.position_name,
+         to_char(coalesce(f.start_date, q.start_date), 'YYYY-MM-DD') as start_date, to_char(q.end_date, 'YYYY-MM-DD') as end_date
     into v_s
   from public.signature_signers g
   join public.signature_requests r on r.tenant_id = g.tenant_id and r.id = g.signature_request_id
   join public.documents d on d.tenant_id = r.tenant_id and d.id = r.document_id
   join public.requests q on q.tenant_id = r.tenant_id and q.id = r.request_id
   join public.companies co on co.tenant_id = q.tenant_id and co.id = q.company_id
+  join public.clients cl on cl.tenant_id = q.tenant_id and cl.id = q.client_id
   left join public.company_legal_profiles lp on lp.tenant_id = q.tenant_id and lp.company_id = q.company_id
+  left join public.hiring_files f on f.tenant_id = r.tenant_id and f.id = r.hiring_file_id
+  left join public.documents sd on sd.tenant_id = r.tenant_id and sd.id = r.signed_document_id
   where g.token_hash = p_token_hash;
   if v_s is null then
     return null;
@@ -418,13 +426,21 @@ begin
     where g.tenant_id = v_s.tenant_id and g.signature_request_id = v_s.signature_request_id and g.position < v_s.position
       and g.status <> 'signed';
   end if;
+  select string_agg(g.signer_name, ', ' order by g.position) into v_pending
+  from public.signature_signers g
+  where g.tenant_id = v_s.tenant_id and g.signature_request_id = v_s.signature_request_id and g.status = 'pending'
+    and g.id <> v_s.signer_id;
   return jsonb_build_object(
     'tenantId', v_s.tenant_id, 'requestId', v_s.signature_request_id, 'signerId', v_s.signer_id, 'role', v_s.role,
     'signerName', v_s.signer_name, 'signerStatus', v_s.signer_status, 'status', v_status, 'kind', v_s.kind,
     'title', v_s.title, 'documentSha256', v_s.document_sha256, 'acceptanceText', v_s.acceptance_text,
     'tokenExpiresAt', v_s.token_expires_at, 'verified', v_s.token_verified_at is not null,
     'failedAttempts', v_s.failed_attempts, 'storagePath', v_s.storage_path, 'documentName', v_s.document_name,
-    'ettName', v_s.ett_name, 'waitingFor', v_waiting);
+    'ettName', v_s.ett_name, 'waitingFor', v_waiting, 'pendingSigners', v_pending, 'used', v_s.token_used_at is not null,
+    'signedStoragePath', v_s.signed_storage_path, 'signedDocumentName', v_s.signed_document_name,
+    'signedDocumentSha256', v_s.signed_document_sha256,
+    'summary', jsonb_build_object('clientName', v_s.client_name, 'positionName', v_s.position_name,
+                                  'startDate', v_s.start_date, 'endDate', v_s.end_date));
 end;
 $$;
 
@@ -442,7 +458,7 @@ declare
   v_ok boolean;
 begin
   select g.* into v_s from public.signature_signers g where g.token_hash = p_token_hash for update;
-  if v_s is null then
+  if v_s is null or v_s.token_used_at is not null then
     return jsonb_build_object('result', 'invalid');
   end if;
   if v_s.role = 'worker' then
@@ -523,13 +539,15 @@ begin
       raise exception 'Faltan las firmas anteriores' using errcode = 'TNORD';
     end if;
     update public.signature_signers
-       set status = 'signed', signed_at = now(), signed_by = case when p_method = 'session' then v_me end, token_hash = null
+       set status = 'signed', signed_at = now(), signed_by = case when p_method = 'session' then v_me end,
+           token_used_at = case when token_hash is not null then now() end
      where id = v_s.id;
     perform private.signature_add_evidence(v_s.tenant_id, v_r.id, v_s.id, 'signed', p_ip, p_user_agent, p_sha256, p_method,
                                            p_accepted_text);
   else
     update public.signature_signers
-       set status = 'rejected', rejected_at = now(), reject_reason = p_reason, token_hash = null
+       set status = 'rejected', rejected_at = now(), reject_reason = p_reason,
+           token_used_at = case when token_hash is not null then now() end
      where id = v_s.id;
     update public.signature_requests set status = 'rejected' where id = v_r.id;
     perform private.signature_add_evidence(v_s.tenant_id, v_r.id, v_s.id, 'rejected', p_ip, p_user_agent, p_sha256, p_method,

@@ -199,9 +199,17 @@ describe('contrato: trabajador con enlace y ETT con sesión, en orden', () => {
     expect((await pub('POST', t, '/sign', { acceptedText: 'Acepto', documentSha256: docSha })).status).toBe(422);
     const signed = await pub('POST', t, '/sign', { acceptedText: acceptance, documentSha256: docSha });
     expect(signed.status).toBe(200);
-    expect(signed.body).toMatchObject({ signerStatus: 'signed', status: 'pending' });
-    expect((await pub('GET', t)).status).toBe(404);
-    expect((await pub('POST', t, '/sign', { acceptedText: acceptance, documentSha256: docSha })).status).toBe(404);
+    expect(signed.body).toMatchObject({ signerStatus: 'signed', status: 'pending', used: true, canSign: false, signedDocumentAvailable: false });
+    expect(signed.body.summary).toMatchObject({ clientName: 'Cliente Ficticio de Firmas, S.L.', positionName: 'Mozo/a de almacén', startDate: day(20) });
+    // El enlace ya no firma, pero sigue sirviendo para ver y, cuando firmen todos, descargar la copia.
+    expect((await pub('GET', t)).body).toMatchObject({ signerStatus: 'signed', used: true });
+    expect((await pub('POST', t, '/sign', { acceptedText: acceptance, documentSha256: docSha })).status).toBe(409);
+    expect((await pub('POST', t, '/verify', { code: DNI.slice(-4) })).status).toBe(404);
+    const notYet = await pub('GET', t, '/document');
+    expect(notYet.status).toBe(409);
+    expect(notYet.body.error.message).toContain('Representante Ficticio');
+    const inbox = await call('GET', '/v1/signature-requests?awaitingRole=ett', { token: admin });
+    expect(inbox.body.data.map((r: { id: string }) => r.id)).toContain(sigId);
   });
 
   it('firma la ETT con sesión (signatures.sign_ett): copia con la hoja de evidencias y contrato firmado en el expediente', async () => {
@@ -222,6 +230,9 @@ describe('contrato: trabajador con enlace y ETT con sesión, en orden', () => {
     expect(file.steps.find((s: { id: string }) => s.id === 'contract').state).toBe('done');
     expect(file.contracts[0]).toMatchObject({ documentId: res.body.signedDocumentId });
     expect(file.signatures).toEqual([expect.objectContaining({ id: sigId, status: 'signed', signed: 2, total: 2 })]);
+    const copy = await pub('GET', process.env.TEST_SIGN_TOKEN!, '/document');
+    expect(copy.body).toMatchObject({ signed: true, sha256: res.body.signedDocumentSha256 });
+    expect((await call('GET', '/v1/signature-requests?awaitingRole=ett', { token: admin })).body.data.map((r: { id: string }) => r.id)).not.toContain(sigId);
   });
 });
 

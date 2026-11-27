@@ -193,6 +193,7 @@ const ListQuery = z.object({
   employmentContractId: z.guid().optional(),
   status: Status.optional(),
   kind: Kind.optional(),
+  awaitingRole: Role.optional().openapi({ description: 'Pendientes en las que le toca firmar a ese papel (bandeja de la ETT: ett)' }),
 });
 
 // ---------------------------------------------------------------------------
@@ -382,6 +383,13 @@ export const signatures = createRouter()
         if (q.employmentContractId) conds.push(tx`s.employment_contract_id = ${q.employmentContractId}`);
         if (q.status) conds.push(tx`s.status = ${q.status}`);
         if (q.kind) conds.push(tx`s.kind = ${q.kind}`);
+        if (q.awaitingRole) {
+          conds.push(tx`s.status = 'pending' and exists (
+            select 1 from public.signature_signers g
+            where g.signature_request_id = s.id and g.role = ${q.awaitingRole} and g.status = 'pending'
+              and (not s.ordered or not exists (select 1 from public.signature_signers h
+                                                where h.signature_request_id = s.id and h.position < g.position and h.status <> 'signed')))`);
+        }
         return loadRequests(tx, ctx.tenantId, conds.reduce((a, b) => tx`${a} and ${b}`), false);
       });
       return c.json({ data }, 200);
@@ -556,6 +564,11 @@ const PublicSchema = z
     expiresAt: Timestamp.nullable(),
     canSign: z.boolean().openapi({ description: 'Pendiente, verificado o no, y sin firmas anteriores por hacer' }),
     waitingFor: z.string().nullable().openapi({ description: 'Quién tiene que firmar antes (si el orden importa)' }),
+    used: z.boolean().openapi({ description: 'Ya firmó o rechazó con este enlace: solo sirve para ver y descargar' }),
+    signedDocumentAvailable: z.boolean().openapi({ description: 'Completa: GET …/document da la copia firmada' }),
+    summary: z.object({
+      clientName: z.string(), positionName: z.string(), startDate: z.string().nullable(), endDate: z.string().nullable(),
+    }).openapi({ description: 'Resumen de lo que ya sale en el documento: empresa usuaria, puesto y fechas' }),
     acceptanceText: z.string(),
     documentSha256: z.string(),
   })
@@ -566,7 +579,9 @@ interface PublicContext {
   tenantId: string; requestId: string; signerId: string; role: 'worker' | 'client' | 'ett'; signerName: string;
   signerStatus: 'pending' | 'signed' | 'rejected'; status: PublicOut['status']; kind: PublicOut['kind']; title: string;
   documentSha256: string; acceptanceText: string; tokenExpiresAt: string | null; verified: boolean; failedAttempts: number;
-  storagePath: string; documentName: string; ettName: string; waitingFor: string | null;
+  storagePath: string; documentName: string; ettName: string; waitingFor: string | null; pendingSigners: string | null; used: boolean;
+  signedStoragePath: string | null; signedDocumentName: string | null; signedDocumentSha256: string | null;
+  summary: PublicOut['summary'];
 }
 
 async function publicContext(tx: Tx, token: string, opts: { allowExpired?: boolean } = {}): Promise<PublicContext> {
@@ -584,8 +599,9 @@ function presentPublic(ctx: PublicContext): PublicOut {
   return {
     status: ctx.status, kind: ctx.kind, title: ctx.title, ettName: ctx.ettName, signerName: ctx.signerName, signerRole: ctx.role,
     signerStatus: ctx.signerStatus, requiresVerification: true, verified: ctx.verified, attemptsLeft: MAX_ATTEMPTS - ctx.failedAttempts,
-    expiresAt: ctx.tokenExpiresAt, canSign: ctx.status === 'pending' && ctx.signerStatus === 'pending' && !ctx.waitingFor,
-    waitingFor: ctx.waitingFor, acceptanceText: ctx.acceptanceText, documentSha256: ctx.documentSha256,
+    expiresAt: ctx.tokenExpiresAt, canSign: ctx.status === 'pending' && ctx.signerStatus === 'pending' && !ctx.used && !ctx.waitingFor,
+    waitingFor: ctx.waitingFor, acceptanceText: ctx.acceptanceText, documentSha256: ctx.documentSha256, used: ctx.used,
+    signedDocumentAvailable: ctx.status === 'signed' && ctx.signedStoragePath !== null, summary: ctx.summary,
   };
 }
 const requireOpen = (ctx: PublicContext) => {
@@ -656,11 +672,15 @@ export const publicSignatures = createRouter()
       method: 'get',
       path: '/public/signatures/{token}/document',
       tags,
-      summary: 'Firma con enlace: ver el documento',
-      description: 'Tras confirmar la identidad. URL firmada de 5 minutos y la huella; queda en las evidencias («visto»).',
+      summary: 'Firma con enlace: ver el documento (o la copia firmada)',
+      description:
+        'Tras confirmar la identidad. Antes de firmar, el documento a firmar (queda en las evidencias como «visto»). Después ' +
+        'de firmar, con el mismo enlace y mientras no caduque: la copia firmada si ya han firmado todos (`signed: true`); si ' +
+        'no, 409. URL firmada de 5 minutos y la huella.',
       request: { params: TokenParams },
       responses: {
-        200: jsonContent(z.object({ url: z.string(), sha256: z.string(), expiresIn: z.number().int() }).openapi('PublicSignatureDocument'), 'Documento'),
+        200: jsonContent(z.object({ url: z.string(), sha256: z.string(), expiresIn: z.number().int(), signed: z.boolean() })
+          .openapi('PublicSignatureDocument'), 'Documento'),
         ...publicErrors,
       },
     }),
@@ -670,10 +690,18 @@ export const publicSignatures = createRouter()
       const info = clientInfo(c);
       const out = await withPublic(c.get('sql'), async (tx) => {
         const ctx = await publicContext(tx, token);
-        requireOpen(ctx);
         requireVerified(ctx);
+        if (ctx.used) {
+          if (ctx.status !== 'signed' || !ctx.signedStoragePath) {
+            throw new ApiError(409, 'conflicto', ctx.status === 'pending'
+              ? `La copia firmada estará cuando firme ${ctx.pendingSigners ?? 'el resto'}` : 'No hay copia firmada');
+          }
+          return { url: await storage.signedDownloadUrl(ctx.signedStoragePath, ctx.signedDocumentName ?? undefined),
+            sha256: ctx.signedDocumentSha256!, expiresIn: DOWNLOAD_URL_TTL_SECONDS, signed: true };
+        }
+        requireOpen(ctx);
         await tx`select private.signature_public_event(${hashToken(token)}, 'viewed', ${info.ip}, ${info.userAgent}, ${ctx.documentSha256})`;
-        return { url: await storage.signedDownloadUrl(ctx.storagePath, ctx.documentName), sha256: ctx.documentSha256, expiresIn: DOWNLOAD_URL_TTL_SECONDS };
+        return { url: await storage.signedDownloadUrl(ctx.storagePath, ctx.documentName), sha256: ctx.documentSha256, expiresIn: DOWNLOAD_URL_TTL_SECONDS, signed: false };
       });
       return c.json(out, 200);
     },
@@ -715,7 +743,8 @@ export const publicSignatures = createRouter()
                                                  ${info.ip}, ${info.userAgent}) as r
         `;
         if (row!.r.complete) await finalize(tx, storage, before.tenantId, before.requestId);
-        return presentPublic({ ...before, signerStatus: 'signed', status: row!.r.complete ? 'signed' : 'pending', waitingFor: null });
+        const after = await publicContext(tx, token, { allowExpired: true });
+        return presentPublic(after);
       });
       return c.json(out, 200);
     },
@@ -741,7 +770,7 @@ export const publicSignatures = createRouter()
         await tx`
           select private.signature_public_decide(${hashToken(token)}, false, null, ${ctx.documentSha256}, ${reason}, ${info.ip}, ${info.userAgent})
         `;
-        return presentPublic({ ...ctx, signerStatus: 'rejected', status: 'rejected' });
+        return presentPublic(await publicContext(tx, token, { allowExpired: true }));
       });
       return c.json(out, 200);
     },
