@@ -33,6 +33,7 @@ import { requests } from './routes/requests.js';
 import { candidates } from './routes/candidates.js';
 import { applications } from './routes/applications.js';
 import { hiringFiles } from './routes/hiring-files.js';
+import { publicSignatures, signatures } from './routes/signatures.js';
 import { roles } from './routes/roles.js';
 
 // Mensajes de validación en español.
@@ -42,7 +43,8 @@ export const API_VERSION = '0.1.0';
 
 export function createApp(options: {
   sql: Sql;
-  config: Pick<Config, 'jwtSecret' | 'jwtAudience' | 'corsOrigins' | 'storage' | 'authAdmin' | 'personalData'>;
+  config: Pick<Config, 'jwtSecret' | 'jwtAudience' | 'corsOrigins' | 'storage' | 'authAdmin' | 'personalData'> &
+    Partial<Pick<Config, 'signatureUrlBase'>>;
   log?: boolean;
 }) {
   const { sql, config } = options;
@@ -77,10 +79,14 @@ export function createApp(options: {
     c.set('storage', storage);
     c.set('authAdmin', authAdmin);
     c.set('personalData', personalData);
+    c.set('signatureUrlBase', config.signatureUrlBase ?? 'http://localhost:5173/firmar/');
     await next();
   });
 
   app.route('/', health);
+
+  // Firma con enlace: sin sesión (el token es la credencial). Va antes de exigir el JWT.
+  app.route('/v1', publicSignatures);
 
   app.use('/v1/*', requireAuth({ secret: config.jwtSecret, audience: config.jwtAudience }));
   app.route('/v1', me);
@@ -111,6 +117,7 @@ export function createApp(options: {
   app.route('/v1', candidates);
   app.route('/v1', applications);
   app.route('/v1', hiringFiles);
+  app.route('/v1', signatures);
 
   app.openAPIRegistry.registerComponent('securitySchemes', 'bearerAuth', {
     type: 'http',

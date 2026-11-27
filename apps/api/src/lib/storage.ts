@@ -107,6 +107,13 @@ export class Storage {
     return { size, mimeType };
   }
 
+  /** Contenido del fichero (para calcular su huella o añadirle la hoja de evidencias de la firma). */
+  async download(path: string): Promise<Uint8Array> {
+    const res = await this.request('GET', `/object/authenticated/${this.objectPath(path)}`);
+    if (!res.ok) return this.fail(res, 'descargar fichero');
+    return new Uint8Array(await res.arrayBuffer());
+  }
+
   /** Borra el fichero (si no existe, no hace nada). */
   async remove(path: string): Promise<void> {
     const res = await this.request('DELETE', `/object/${DOCUMENTS_BUCKET}`, { prefixes: [path] });

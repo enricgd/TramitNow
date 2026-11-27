@@ -86,6 +86,8 @@ export interface ContractInput {
   contrataCommunicatedAt: string | null;
   basicCopyDeliveredAt: string | null;
   status: 'active' | 'cancelled';
+  /** Solicitud de firma en la app pendiente: firmas hechas de las necesarias. */
+  signature?: { signed: number; total: number } | null;
 }
 
 export interface FileInput {
@@ -103,7 +105,7 @@ export interface FileInput {
     expiring: { name: string; expiresOn: string }[];
     pendingValidation: number;
   };
-  cpd: { preCpdStatus: string; signedAt: string | null; art8: Art8Input };
+  cpd: { preCpdStatus: string; signedAt: string | null; art8: Art8Input; signature?: { signed: number; total: number } | null };
   contracts: ContractInput[];
   prl: {
     trainingDate: string | null;
@@ -176,7 +178,10 @@ export function fileStatus(f: FileInput): FileStatus {
 
   // CPD firmado y art. 8
   const cpd: Issue[] = art8Issues(f.cpd.art8, true);
-  if (!f.cpd.signedAt) {
+  if (!f.cpd.signedAt && f.cpd.signature) {
+    cpd.push({ code: 'cpd_signature_pending', severity: 'required',
+      message: `CPD enviado a firmar: ${f.cpd.signature.signed} de ${f.cpd.signature.total} firmas` });
+  } else if (!f.cpd.signedAt) {
     cpd.push({ code: 'cpd_not_signed', severity: 'required', message: f.cpd.preCpdStatus === 'pending'
       ? 'Falta generar y enviar el CPD previo a la empresa usuaria' : 'Falta el CPD firmado por la empresa usuaria' });
   }
@@ -187,7 +192,13 @@ export function fileStatus(f: FileInput): FileStatus {
   const signed = active.filter((c) => c.signedAt && c.documentId);
   const covering = signed.find((c) => c.startDate <= at && (!c.endDate || c.endDate >= at));
   if (!active.length) contract.push({ code: 'contract_missing', severity: 'required', message: 'Falta registrar el contrato' });
-  else if (!signed.length) contract.push({ code: 'contract_unsigned', severity: 'required', message: 'Falta el contrato firmado' });
+  else if (!signed.length) {
+    const pending = active.find((c) => c.signature);
+    contract.push(pending
+      ? { code: 'contract_signature_pending', severity: 'required',
+          message: `Contrato enviado a firmar: ${pending.signature!.signed} de ${pending.signature!.total} firmas` }
+      : { code: 'contract_unsigned', severity: 'required', message: 'Falta el contrato firmado' });
+  }
   else if (!covering && f.startDate) {
     contract.push({ code: 'contract_dates', severity: 'required', message: `Ningún contrato firmado cubre el ${fmt(at)}` });
   }
@@ -235,7 +246,7 @@ export function fileStatus(f: FileInput): FileStatus {
     { id: 'documentation', name: STEP_NAMES.documentation, requiredForReady: false, issues: doc,
       state: stateOf(doc, d.idDocumentNumber || d.ssNumber, true) },
     { id: 'cpd', name: STEP_NAMES.cpd, requiredForReady: true, issues: cpd,
-      state: stateOf(cpd, ['sent', 'reviewed'].includes(f.cpd.preCpdStatus), false) },
+      state: stateOf(cpd, ['sent', 'reviewed'].includes(f.cpd.preCpdStatus) || Boolean(f.cpd.signature), false) },
     { id: 'contract', name: STEP_NAMES.contract, requiredForReady: true, issues: contract, state: stateOf(contract, active.length > 0, false) },
     { id: 'prl', name: STEP_NAMES.prl, requiredForReady: true, issues: prl, state: stateOf(prl, Boolean(p.trainingDate || p.healthResult), false) },
     { id: 'ss_registration', name: STEP_NAMES.ss_registration, requiredForReady: true, issues: ss, state: stateOf(ss, Boolean(f.ss.date), false) },

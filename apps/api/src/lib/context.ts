@@ -16,6 +16,7 @@ export type AppEnv = {
     storage: Storage | undefined;
     authAdmin: AuthAdmin | undefined;
     personalData: PersonalData | undefined;
+    signatureUrlBase: string;
   };
 };
 

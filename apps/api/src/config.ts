@@ -22,6 +22,8 @@ export interface Config {
   authAdmin?: AuthAdminConfig;
   /** Claves de cifrado de datos personales. Sin ellas, las rutas de datos sensibles responden 503. */
   personalData?: PersonalDataConfig;
+  /** Base de los enlaces de firma (página pública de la web): <base><token>. */
+  signatureUrlBase: string;
 }
 
 function required(env: NodeJS.ProcessEnv, name: string): string {
@@ -52,6 +54,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     storage: loadStorageConfig(env),
     authAdmin: loadAuthAdminConfig(env),
     personalData: loadPersonalDataConfig(env),
+    signatureUrlBase: env.SIGNATURE_URL_BASE || `${env.INVITE_REDIRECT_URL || 'http://localhost:5173/'}firmar/`,
   };
 }
 

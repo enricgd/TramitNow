@@ -692,7 +692,7 @@ const REQUEST_FILES: Record<string, { declared: boolean; cpdSigned: number | nul
       'Abdelkader Mansouri': { contract: { signed: -22, contrata: -18, end: 130 }, prl: -23, health: { result: 'fit', at: -24 }, ppe: -21, ss: { at: -22, proof: false } },
     },
   },
-  carretillas: { declared: false, cpdSigned: null, start: 3, people: { 'Carlos Gómez Ibarra': { prl: -2 } } },
+  carretillas: { declared: false, cpdSigned: null, start: 3, people: { 'Carlos Gómez Ibarra': { prl: -2, contract: { end: 120 } } } },
   sala: { declared: true, cpdSigned: null, start: 12, people: { 'Núria Soler Vila': { contract: { end: 40 }, health: { result: 'unfit', at: -1 } } } },
 };
 
@@ -753,6 +753,43 @@ async function hiringFiles(ctx: Ctx, reqs: Record<string, { id: string }>) {
 }
 
 // ---------------------------------------------------------------------------
+// Firma simple en la app: un contrato firmado de principio a fin (enlace del trabajador y la ETT con sesión) y otro
+// enviado y pendiente.
+// ---------------------------------------------------------------------------
+async function demoSignatures(ctx: Ctx, reqs: Record<string, { id: string }>) {
+  const fileOf = async (key: string, name: string) => {
+    const f = ((await get(`/v1/hiring-files?requestId=${reqs[key]!.id}&limit=50`)).data as Json[]).find((x) => x.candidateName === name);
+    if (!f) throw new Error(`Falta el expediente de ${name}`);
+    return get(`/v1/hiring-files/${f.id}`);
+  };
+  const ask = async (file: Json, label: string) => {
+    const doc = await uploadDocument('hiring_file', file.id, ctx.docType.hiring_contract!, `Contrato para firmar ${label}.pdf`);
+    const sig = await post('/v1/signature-requests', {
+      documentId: doc.id, kind: 'employment_contract', employmentContractId: file.contracts[0].id, ordered: true,
+      signers: [{ role: 'worker' }, { role: 'ett' }],
+    });
+    const link = await post(`/v1/signature-signers/${sig.signers[0].id}/link`);
+    await post(`/v1/signature-signers/${sig.signers[0].id}/sent`, { channel: 'whatsapp' });
+    return { sig, token: (link.url as string).split('/').pop()! };
+  };
+
+  // Carlos firma con su enlace (los 4 últimos de su DNI) y después la ETT con la sesión del usuario.
+  const carlos = await fileOf('carretillas', 'Carlos Gómez Ibarra');
+  const done = await ask(carlos, 'Carlos Gomez');
+  const id = await get(`/v1/candidates/${carlos.candidateId}/sensitive?fields=idDocument`);
+  const pub = (method: string, suffix: string, body?: unknown) => api(method, `/v1/public/signatures/${done.token}${suffix}`, body);
+  await pub('POST', '/verify', { code: (id.idDocument.number as string).slice(-4) });
+  const view = await pub('GET', '');
+  await pub('GET', '/document');
+  await pub('POST', '/sign', { acceptedText: view.acceptanceText, documentSha256: view.documentSha256 });
+  await post(`/v1/signature-signers/${done.sig.signers[1].id}/sign`, { acceptedText: done.sig.acceptanceText, documentSha256: done.sig.documentSha256 });
+
+  // Núria: enlace enviado por WhatsApp, pendiente.
+  await ask(await fileOf('sala', 'Núria Soler Vila'), 'Nuria Soler');
+  console.log('  2 contratos con firma en la app: uno firmado y otro pendiente');
+}
+
+// ---------------------------------------------------------------------------
 // Principal
 // ---------------------------------------------------------------------------
 async function main() {
@@ -790,6 +827,8 @@ async function main() {
     await candidates(ctx, reqs);
     console.log('Expedientes de contratación…');
     await hiringFiles(ctx, reqs);
+    console.log('Firmas en la app…');
+    await demoSignatures(ctx, reqs);
     await finishRequests(reqs);
     console.log(`Listo: ETT ${TENANT_CODE} rellenada.`);
   } finally {
