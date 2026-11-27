@@ -205,9 +205,9 @@ export default function FirmaPublica({ token }: { token: string }) {
       ) : !rechazando ? (
         <div className="space-y-4">
           <p className="text-sm font-medium text-indigo-700">Paso 3 de 3</p>
-          <label className="flex items-start gap-3 rounded-xl bg-white border border-slate-200 p-4">
-            <input type="checkbox" checked={leido} onChange={(e) => setLeido(e.target.checked)} className="mt-1 w-6 h-6 shrink-0 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500" />
-            <span>{s.acceptanceText}</span>
+          <label htmlFor="acepto" className="flex items-start gap-3 rounded-xl bg-white border border-slate-200 p-4">
+            <input id="acepto" type="checkbox" checked={leido} onChange={(e) => setLeido(e.target.checked)} aria-labelledby="acepto-texto" className="mt-1 w-6 h-6 shrink-0 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500" />
+            <span id="acepto-texto">{s.acceptanceText}</span>
           </label>
           <Fallo texto={error} />
           <Boton disabled={!leido || enviando || !doc} onClick={firmar}>{enviando ? 'Firmando…' : 'Firmar'}</Boton>

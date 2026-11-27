@@ -218,6 +218,12 @@ function documentoDeRiesgos(r: Registro) {
   const d = documentosDeEntidad('request', r.id).filter((x) => codigoTipoDocumento(x.typeId) === 'request_risk_assessment').pop();
   return d ? { documentId: d.id, name: d.name } : null;
 }
+/** Para las semillas de otras demos (expedientes, firmas): las fichas de varias peticiones, sin el retraso de la demo. */
+export async function peticionesDemoSinRetraso(codes: string[]) {
+  const e = await datos();
+  const fichas = await Promise.all(codes.map((c) => e.peticiones.find((x) => x.code === c)).filter((x): x is Registro => !!x).map((r) => ficha(r, 0)));
+  return new Map(fichas.map((f) => [f.code, f]));
+}
 /** Firma completada del CPD (memoriaFirmas.ts): queda registrado como firmado por la empresa usuaria. */
 export async function cpdFirmadoDemo(requestId: string, fecha: string, documentId: string, documentName: string) {
   const r = await registro(requestId);
@@ -277,7 +283,7 @@ function resumen(r: Registro): ServiceRequestSummary {
   };
 }
 
-async function ficha(r: Registro): Promise<ServiceRequest> {
+async function ficha(r: Registro, ms = 150): Promise<ServiceRequest> {
   const vivas = (await datos()).peticiones.filter((x) => x.status !== 'cancelled');
   const delPuesto = vivas.filter((x) => x.quotePositionId === r.quotePositionId);
   const enPeticiones = delPuesto.reduce((t, x) => t + x.positionsCount, 0);
@@ -319,7 +325,7 @@ async function ficha(r: Registro): Promise<ServiceRequest> {
     art8: art8De(r),
     cpdSigned: r.cpdFirmado ?? null,
     signedQuoteDocument: { documentId: `demo-presupuesto-${r.quoteId}`, name: `Presupuesto_${r.quoteCode}_v${r.quoteVersionNumber}_firmado.pdf`, kind: 'signed', date: (r.quoteAcceptedAt ?? r.createdAt).slice(0, 10) },
-  });
+  }, ms);
 }
 
 function validar(d: { positionsCount?: number; startDate?: string | null; endDate?: string | null; status?: ServiceRequestStatus; cancelReason?: string | null }) {

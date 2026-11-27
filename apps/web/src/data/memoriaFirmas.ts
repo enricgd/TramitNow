@@ -3,7 +3,7 @@
 import type { Repositories } from './repositorios';
 import { ApiError, type PublicSignature, type SignatureEvidence, type SignatureRequest, type SignatureSigner } from './tipos';
 import { delay, newId, page } from './memoriaBase';
-import { conFirmasDemo, contratoFirmadoDemo, contratoSinFirmarDemo, expedientesDemo } from './memoriaExpedientes';
+import { conFirmasDemo, contratoFirmadoDemo, contratoSinFirmarDemo, expedientesDemo, peticionesDemoCargadas } from './memoriaExpedientes';
 import { cpdFirmadoDemo, memoryRequestRepositories } from './memoriaPeticiones';
 import { documentoDemo } from './memoriaEmpresas';
 import { contactoDemo } from '../views/personasDemo';
@@ -52,11 +52,9 @@ function firma(r: Registro, s: Firmante, at: string) {
 let estado: Promise<Registro[]> | undefined;
 async function crear(): Promise<Registro[]> {
   const exps = await expedientesDemo();
-  const peticiones = memoryRequestRepositories().requests;
-  const pet = async (code: string) => {
-    const s = (await peticiones.list({ q: code, limit: 5 })).data.find((x) => x.code === code);
-    return s ? peticiones.get(s.id) : null;
-  };
+  // Las peticiones que ya cargó la demo de expedientes (sin volver a pedirlas: cada llamada tiene su retraso)
+  const cargadas = await peticionesDemoCargadas();
+  const pet = async (code: string) => cargadas.get(code) ?? null;
   const contrato = async (nombre: string, preparar: (r: Registro, persona: Firmante, ett: Firmante) => void, firmado = false): Promise<Registro> => {
     const e = exps.find((x) => x.nombre === nombre)!;
     // La firma es de un contrato registrado en el expediente: el firmado que ya tiene o uno sin firmar
@@ -69,7 +67,7 @@ async function crear(): Promise<Registro[]> {
       title: titulo, documentId: `demo-contrato-${newId()}`, documentName: `Contrato_${e.requestCode}.pdf`, documentSha256: huella(), acceptanceText: aceptacion(titulo),
       ordered: true, provider: 'simple', status: 'pending', expiresAt: enDias(28), createdAt: enDias(-2), createdByName: 'Ane Uriarte', completedAt: null,
       signedDocumentId: null, signedDocumentSha256: null, cancelledAt: null, cancelReason: null, evidence: [],
-      resumen: { clientName: p?.clientName ?? null, positionName: p?.positionName ?? null, startDate: p?.startDate ?? null, endDate: p?.endDate ?? null },
+      resumen: { clientName: p?.clientName ?? null, positionName: p?.positionName ?? null, startDate: e.inicio ?? p?.startDate ?? null, endDate: p?.endDate ?? null },
       signers: [firmante(1, 'worker', nombre, { dni: c?.dni ?? null, telefono: c?.telefono ?? null }), firmante(2, 'ett', 'Representante de la ETT')],
     };
     ev(r, 'created', r.createdAt, null);
@@ -254,14 +252,14 @@ export function memorySignatureRepositories(): Pick<Repositories, 'signatures' |
       async get(token) {
         const { r, s } = await porToken(token);
         if (!s.verified) ev(r, 'viewed', ahora(), s);
-        return delay(publica(r, s));
+        return delay(publica(r, s), 0);
       },
       async verify(token, code) {
         const { r, s } = await porToken(token);
         if ((s.dni ?? '').slice(-4).toUpperCase() === code.trim().toUpperCase()) {
           s.verified = true;
           ev(r, 'verified', ahora(), s, { identificationMethod: 'id_last4' });
-          return delay({ verified: true, attemptsLeft: INTENTOS - s.failedAttempts });
+          return delay({ verified: true, attemptsLeft: INTENTOS - s.failedAttempts }, 0);
         }
         s.failedAttempts += 1;
         const quedan = INTENTOS - s.failedAttempts;
@@ -276,7 +274,7 @@ export function memorySignatureRepositories(): Pick<Repositories, 'signatures' |
       async document(token) {
         const { r, s } = await porToken(token);
         if (!s.verified) throw new ApiError(403, 'sin_permiso', 'Primero confirma tu documento');
-        return delay({ url: '', sha256: r.documentSha256, expiresIn: 300 });
+        return delay({ url: '', sha256: r.documentSha256, expiresIn: 300 }, 0);
       },
       async sign(token, d) {
         const { r, s } = await porToken(token);
@@ -286,7 +284,7 @@ export function memorySignatureRepositories(): Pick<Repositories, 'signatures' |
         if (d.acceptedText !== r.acceptanceText || d.documentSha256 !== r.documentSha256) throw new ApiError(409, 'documento_cambiado', 'El documento ha cambiado. Pide un enlace nuevo a tu ETT.');
         firma(r, s, ahora());
         await completarSiToca(r);
-        return delay({ ...publica(r, s), verified: true });
+        return delay({ ...publica(r, s), verified: true }, 0);
       },
       async reject(token, reason) {
         const { r, s } = await porToken(token);
@@ -295,7 +293,7 @@ export function memorySignatureRepositories(): Pick<Repositories, 'signatures' |
         Object.assign(s, { status: 'rejected', rejectedAt: ahora(), rejectReason: reason.trim(), linkActive: false, token: null });
         r.status = 'rejected';
         ev(r, 'rejected', ahora(), s, { details: { reason } });
-        return delay(publica(r, s));
+        return delay(publica(r, s), 0);
       },
     },
   };
