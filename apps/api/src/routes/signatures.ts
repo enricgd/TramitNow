@@ -13,6 +13,7 @@
 import { createRoute, z } from '@hono/zod-openapi';
 import type { Context } from 'hono';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { PDFDocument } from 'pdf-lib';
 import { type AppEnv, withTenant } from '../lib/context.js';
 import type { Sql, Tx } from '../lib/db.js';
 import { ApiError, forbidden, notFound } from '../lib/errors.js';
@@ -46,6 +47,14 @@ function clientInfo(c: Context<AppEnv>) {
     ip = incoming?.socket?.remoteAddress ?? null;
   }
   return { ip, userAgent: c.req.header('user-agent')?.slice(0, 500) ?? null };
+}
+/** El PDF se puede abrir y tiene páginas (si no, la hoja de evidencias fallaría al final, con todos ya firmados). */
+async function readablePdf(bytes: Uint8Array) {
+  try {
+    return (await PDFDocument.load(bytes, { updateMetadata: false })).getPageCount() > 0;
+  } catch {
+    return false;
+  }
 }
 const hashToken = (token: string) => createHash('sha256').update(token).digest('hex');
 const newToken = () => randomBytes(32).toString('base64url');
@@ -334,6 +343,10 @@ export const signatures = createRouter()
         }
 
         const bytes = await storage.download(doc.storagePath);
+        if (!(await readablePdf(bytes))) {
+          throw new ApiError(422, 'validacion', 'El documento no es un PDF que se pueda leer (o no tiene páginas): súbelo de nuevo',
+            [{ path: 'documentId', message: 'PDF no válido' }]);
+        }
         const hash = sha256(bytes);
         const title = body.title ?? (body.kind === 'employment_contract' ? `Contrato de trabajo (${req.code})`
           : body.kind === 'cpd' ? `Contrato de puesta a disposición (${req.code})` : doc.name.replace(/\.pdf$/i, ''));
