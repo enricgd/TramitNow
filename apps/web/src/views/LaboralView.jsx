@@ -6,11 +6,11 @@ import React, { useState, useEffect } from 'react';
 import {
     FileSignature, ShieldCheck, GraduationCap, FileText, AlertTriangle, CheckCircle2,
     Circle, Clock3, ArrowUpRight, Lock, Calendar, MapPin, Building2, Phone, Mail, Info, List,
-    LayoutGrid, X, Paperclip, Bell, Plus
+    LayoutGrid, X, Paperclip, Bell, Plus, MessageCircle, Copy, PenLine
 } from 'lucide-react';
 import {
     Page, PageHeader, Card, SectionTitle, KpiTile, EmptyState, Notice, Button, Badge, Avatar, SearchInput,
-    Select, Segmented, Field, TextInput, Modal, Drawer, CargandoPagina, ErrorCarga, fecha
+    Select, Segmented, Field, TextInput, Modal, Drawer, CargandoPagina, ErrorCarga, fecha, fechaHora
 } from '../ui';
 import { useLaboral, mensajeError } from './laboral/useLaboral';
 
@@ -35,6 +35,19 @@ const GRAVEDAD = {
     warning: { icono: Bell, clase: 'text-amber-600' },
 };
 const MODALIDAD = { production: 'Circunstancias de la producción', substitution: 'Sustitución' };
+// Firma simple en la app
+const ROL_FIRMANTE = { worker: 'Persona', ett: 'ETT', client: 'Cliente' };
+const ESTADO_FIRMA = {
+    pending: { texto: 'Pendiente', tono: 'warning' }, signed: { texto: 'Firmado', tono: 'success' }, rejected: { texto: 'Rechazado', tono: 'danger' },
+    cancelled: { texto: 'Anulado', tono: 'neutral' }, expired: { texto: 'Caducado', tono: 'neutral' },
+};
+const ESTADO_FIRMANTE = { pending: 'Pendiente', signed: 'Firmado', rejected: 'Rechazado' };
+const CANAL_ENVIO = { whatsapp: 'WhatsApp', copy: 'enlace copiado', email: 'email', sms: 'SMS', other: 'otro medio' };
+const EVENTO_FIRMA = {
+    created: 'Solicitud creada', link_created: 'Enlace generado', link_sent: 'Enlace enviado', viewed: 'Abrió el enlace', verification_failed: 'Identificación fallida',
+    verification_locked: 'Enlace bloqueado por intentos', verified: 'Se identificó', signed: 'Firmó', rejected: 'Rechazó', completed: 'Firmado por todos: copia generada',
+    cancelled: 'Anulada', expired: 'Caducada', document_mismatch: 'El documento había cambiado',
+};
 const SALUD = { fit: 'Apto', unfit: 'No apto', waived: 'Renuncia' };
 
 // ==========================================
@@ -119,6 +132,14 @@ export default function LaboralView() {
     const [accion, setAccion] = useState(null); // { tipo, e, contrato?, datos, archivos }
     const [guardando, setGuardando] = useState(false);
     const [toast, setToast] = useState(null);
+    const [firmas, setFirmas] = useState(null); // { contrato: [], cpd: [] } del expediente abierto
+    const [evidencias, setEvidencias] = useState({}); // por solicitud: las evidencias abiertas
+    // Pedir la firma en la app: elegir el PDF (uno que ya esté o subirlo) y crear la solicitud
+    const abrirPedirFirma = async (e, kind, contrato = null) => {
+        setAccion({ tipo: 'pedirFirma', e, kind, contrato, datos: { documentId: '', documentos: null }, archivos: {} });
+        const documentos = await lab.documentosParaFirmar(e, kind).catch(() => []);
+        setAccion(a => (a?.tipo === 'pedirFirma' ? { ...a, datos: { ...a.datos, documentos } } : a));
+    };
 
     const showToast = (texto, tipo = 'ok') => { setToast({ texto, tipo }); setTimeout(() => setToast(null), 4500); };
 
@@ -130,7 +151,23 @@ export default function LaboralView() {
 
     const abrirExpediente = async (e) => {
         setAbierto(e);
-        try { setAbierto(await lab.abrir(e.id)); } catch (err) { showToast(mensajeError(err), 'error'); }
+        setFirmas(null);
+        try {
+            const [f, fs] = await Promise.all([lab.abrir(e.id), lab.firmasDe(e)]);
+            setAbierto(f);
+            setFirmas(fs);
+        } catch (err) { showToast(mensajeError(err), 'error'); }
+    };
+    // Acciones de firma: después se vuelven a pedir las firmas y el expediente
+    const conFirmas = async (e, f, ok) => {
+        try {
+            await f();
+            const [x, fs] = await Promise.all([lab.abrir(e.id), lab.firmasDe(e)]);
+            setAbierto(x);
+            setFirmas(fs);
+            if (ok) showToast(ok);
+            return true;
+        } catch (err) { showToast(mensajeError(err), 'error'); return false; }
     };
     const verDocumento = (id) => lab.verDocumento(id).catch(err => showToast(mensajeError(err), 'error'));
 
@@ -175,6 +212,14 @@ export default function LaboralView() {
                 if (!archivos.ssRegistrationDocumentId && !d?.ssRegistration.documentId) throw new Error('Adjunta el justificante del alta');
                 nuevo = await lab.guardar(e, { ssRegistrationDate: datos.ssRegistrationDate }, archivos.ssRegistrationDocumentId ? { ssRegistrationDocumentId: { tipo: 'alta', archivo: archivos.ssRegistrationDocumentId } } : {});
             }
+            if (tipo === 'anularFirma' || tipo === 'pedirFirma') {
+                const ok = await conFirmas(e, () => (tipo === 'anularFirma'
+                    ? lab.anularFirma(accion.firma, datos.motivo)
+                    : lab.pedirFirma(e, accion.kind, { contractId: accion.contrato?.id, documentId: datos.documentId || undefined, archivo: archivos.pdf })),
+                tipo === 'anularFirma' ? 'Solicitud de firma anulada' : accion.kind === 'cpd' ? 'Solicitud creada: firma la ETT y después el cliente' : 'Solicitud creada: envía el enlace a la persona');
+                if (ok) setAccion(null);
+                return;
+            }
             if (tipo === 'anular') nuevo = await lab.anularContrato(contrato.id, datos.motivo);
             setAccion(null);
             setAbierto(nuevo);
@@ -189,7 +234,10 @@ export default function LaboralView() {
     if (lab.estado === 'cargando') return <CargandoPagina texto="Cargando expedientes" />;
     if (lab.estado === 'error') return <Page><ErrorCarga titulo="No se han podido cargar los expedientes" mensaje={lab.error} onReintentar={lab.reintentar} /></Page>;
 
-    const filtrados = expedientes;
+    // Por urgencia: primero los que empiezan pronto sin estar listos; luego los ya empezados sin estar listos (y sin
+    // fecha); al final los listos (los que empiezan antes, arriba)
+    const rango = (e) => { const d = diasHasta(e.inicio); return !e.listo ? (!e.inicio ? 1 : d >= 0 ? 0 : 1) : (d >= 0 ? 2 : 3); };
+    const filtrados = [...expedientes].sort((a, b) => rango(a) - rango(b) || (rango(a) === 1 || rango(a) === 3 ? (b.inicio || '').localeCompare(a.inicio || '') : (a.inicio || '').localeCompare(b.inicio || '')) || a.petId.localeCompare(b.petId) || a.plaza - b.plaza);
     const hayFiltros = busqueda || filtroEstado !== 'abiertos' || filtroPaso || filtroPeticion;
     const limpiar = () => { setBusqueda(''); setFiltroEstado('abiertos'); setFiltroPaso(''); setFiltroPeticion(''); };
     const fc = lab.facetas;
@@ -308,6 +356,33 @@ export default function LaboralView() {
                         <KpiTile label="Bloqueados" tone="danger" value={fc?.bloqueados ?? '—'} hint="Art. 8 o «no apto»: no pueden empezar" active={filtroEstado === 'bloqueados'} onClick={() => { limpiar(); setFiltroEstado('bloqueados'); }} />
                         <KpiTile label="CPD sin firmar" tone="warning" value={fc?.sinCpd ?? '—'} hint="Esperando a la empresa" active={filtroPaso === 'cpd'} onClick={() => { limpiar(); setFiltroPaso('cpd'); }} />
                     </div>
+
+                    {/* Pendientes de tu firma (firmante de la ETT): contratos que ya firmó la persona y CPD */}
+                    {lab.porFirmar.length > 0 && lab.puedeFirmarEtt && (
+                        <Card className="p-4 space-y-2">
+                            <SectionTitle>Pendientes de tu firma ({lab.porFirmar.length})</SectionTitle>
+                            <ul className="divide-y divide-slate-100 text-xs">
+                                {lab.porFirmar.map(r => {
+                                    const persona = r.signers.find(f => f.role === 'worker');
+                                    const exp = lab.todos.find(x => x.id === r.hiringFileId);
+                                    return (
+                                        <li key={r.id} className="py-2 flex flex-wrap items-center justify-between gap-2">
+                                            <div className="min-w-0">
+                                                <div className="font-medium text-slate-900">{r.title}{persona ? ` · ${persona.name}` : ''}</div>
+                                                <div className="text-[11px] text-slate-500">{r.kind === 'employment_contract' ? (persona?.status === 'signed' ? `Firmado por la persona el ${fechaHora(persona.signedAt)}` : 'Pendiente de la persona') : 'CPD: después firma el cliente'} · creado por {r.createdByName || '—'}</div>
+                                            </div>
+                                            <div className="flex flex-wrap gap-1">
+                                                <Button size="sm" variant="ghost" icon={FileText} onClick={() => verDocumento(r.documentId)}>Ver</Button>
+                                                {exp && <Button size="sm" variant="ghost" onClick={() => abrirExpediente(exp)}>Expediente</Button>}
+                                                <Button size="sm" variant="primary" icon={PenLine} onClick={async () => { try { await lab.firmarComoEtt(r); showToast('Firmado como ETT'); } catch (err) { showToast(mensajeError(err), 'error'); } }}>Firmar</Button>
+                                            </div>
+                                        </li>
+                                    );
+                                })}
+                            </ul>
+                            <p className="text-[11px] text-slate-400">Firmas con tu sesión: quedan la fecha y la hora, tu usuario y la huella del documento.</p>
+                        </Card>
+                    )}
 
                     <Card className="overflow-hidden">
                         <div className="flex flex-wrap items-center gap-2 p-3 border-b border-slate-200">
@@ -436,6 +511,73 @@ export default function LaboralView() {
                 const pasoAvisos = (id) => e.pasos[id]?.avisos || [];
                 const Dato = ({ label, children }) => <div className="flex flex-wrap gap-x-1"><span className="text-slate-500">{label}:</span><span className="text-slate-800">{children}</span></div>;
                 const Adjunto = ({ id, nombre = 'Ver justificante' }) => id ? <button type="button" onClick={() => verDocumento(id)} className="inline-flex items-center gap-0.5 text-indigo-600 hover:underline"><Paperclip className="w-3 h-3" />{nombre}</button> : null;
+                // Solicitudes de firma en la app de un paso (contrato o CPD), con sus firmantes y evidencias
+                const Firmas = ({ lista = [], kind }) => {
+                    const pendiente = lista.find(r => r.status === 'pending');
+                    const sinFirmar = (d?.contracts || []).filter(c => c.status === 'active' && !c.signedAt && !lista.some(r => r.status === 'pending' && r.employmentContractId === c.id));
+                    return (
+                        <div className="space-y-2 pt-1 border-t border-slate-100">
+                            <div className="text-[11px] font-medium text-slate-500">Firma en la app</div>
+                            {lista.length === 0 && <div className="text-[11px] text-slate-400">Sin solicitudes de firma.</div>}
+                            {lista.map(r => {
+                                const ef = ESTADO_FIRMA[r.status];
+                                const turno = r.status === 'pending' ? r.signers.find(x => x.status !== 'signed') : null;
+                                return (
+                                    <div key={r.id} className="rounded-md border border-slate-200 p-2 space-y-1.5">
+                                        <div className="flex flex-wrap items-center justify-between gap-1">
+                                            <span className="text-slate-800">{r.title}</span>
+                                            <span className="flex items-center gap-1">
+                                                <Badge tone={ef.tono}>{ef.texto}</Badge>
+                                                <Adjunto id={r.signedDocumentId || r.documentId} nombre={r.signedDocumentId ? 'copia firmada' : 'documento'} />
+                                            </span>
+                                        </div>
+                                        {r.cancelReason && <div className="text-[11px] text-slate-500">Anulada: {r.cancelReason}</div>}
+                                        {r.status === 'pending' && <div className="text-[11px] text-slate-400">Caduca el {fechaHora(r.expiresAt)}</div>}
+                                        <ul className="space-y-1.5">
+                                            {r.signers.map(f => (
+                                                <li key={f.id} className="text-[11px]">
+                                                    <div className={f.status === 'signed' ? 'text-emerald-700' : f.status === 'rejected' ? 'text-rose-700' : 'text-slate-700'}>
+                                                        {f.position}. {ROL_FIRMANTE[f.role]}: {f.name} · {ESTADO_FIRMANTE[f.status]}{f.signedAt ? ` el ${fechaHora(f.signedAt)}` : ''}{f.signedByName ? ` (${f.signedByName})` : ''}{f.rejectReason ? ` · ${f.rejectReason}` : ''}
+                                                    </div>
+                                                    {f.role !== 'ett' && f.status === 'pending' && (
+                                                        <div className={f.failedAttempts >= 5 ? 'text-rose-700' : 'text-slate-400'}>
+                                                            {f.failedAttempts >= 5 ? 'Enlace bloqueado por intentos fallidos: envía uno nuevo' : f.linkActive ? `Enlace activo hasta el ${fechaHora(f.linkExpiresAt)}${f.verified ? ' · ya se ha identificado' : ''}` : 'Sin enlace activo'}
+                                                            {f.linkSentAt ? ` · enviado por ${CANAL_ENVIO[f.linkChannel] || f.linkChannel} el ${fechaHora(f.linkSentAt)}` : ''}
+                                                        </div>
+                                                    )}
+                                                    {turno?.id === f.id && f.role !== 'ett' && lab.puedeGestionarFirmas && (
+                                                        <div className="flex flex-wrap gap-1 mt-1">
+                                                            <Button size="sm" variant="primary" icon={MessageCircle} onClick={() => conFirmas(e, () => lab.enviarWhatsApp(f), 'Envío por WhatsApp anotado')}>{f.linkSentAt ? 'Reenviar por WhatsApp' : 'Enviar por WhatsApp'}</Button>
+                                                            <Button size="sm" icon={Copy} onClick={() => { let res; conFirmas(e, async () => { res = await lab.copiarEnlace(f); }, null).then(ok => { if (!ok) return; if (res.copiado) showToast('Enlace copiado: pégalo en el mensaje'); else setAccion({ tipo: 'enlace', e, datos: { url: res.url }, archivos: {} }); }); }}>Copiar enlace</Button>
+                                                        </div>
+                                                    )}
+                                                    {turno?.id === f.id && f.role === 'ett' && lab.puedeFirmarEtt && (
+                                                        <div className="mt-1"><Button size="sm" variant="primary" icon={PenLine} onClick={() => conFirmas(e, () => lab.firmarComoEtt(r), 'Firmado en nombre de la ETT')}>Firmar como ETT</Button></div>
+                                                    )}
+                                                </li>
+                                            ))}
+                                        </ul>
+                                        <div className="flex flex-wrap gap-1">
+                                            <Button size="sm" variant="ghost" onClick={async () => { try { setEvidencias(x => ({ ...x, [r.id]: x[r.id] ? null : [] })); const l = await lab.evidencias(r); setEvidencias(x => ({ ...x, [r.id]: x[r.id] ? l : null })); } catch (err) { showToast(mensajeError(err), 'error'); } }}>{evidencias[r.id] ? 'Ocultar evidencias' : 'Ver evidencias'}</Button>
+                                            {r.status === 'pending' && lab.puedeGestionarFirmas && <Button size="sm" variant="ghost" className="text-rose-600!" onClick={() => setAccion({ tipo: 'anularFirma', e, firma: r, datos: { motivo: '' }, archivos: {} })}>Anular la solicitud</Button>}
+                                        </div>
+                                        {evidencias[r.id] && (
+                                            <ol className="text-[11px] text-slate-500 space-y-0.5 border-t border-slate-100 pt-1">
+                                                {evidencias[r.id].length === 0 && <li>Cargando…</li>}
+                                                {[...evidencias[r.id]].sort((a, b) => a.occurredAt.localeCompare(b.occurredAt)).map(x => <li key={x.id}>{fechaHora(x.occurredAt)} · {EVENTO_FIRMA[x.event] || x.event}{x.actorName ? ` · ${x.actorName}` : ''}{x.channel ? ` · ${CANAL_ENVIO[x.channel] || x.channel}` : ''}{x.ip ? ` · IP ${x.ip}` : ''}{x.identificationMethod ? ` · ${x.identificationMethod === 'session' ? 'con su sesión' : '4 últimos del DNI/NIE'}` : ''}</li>)}
+                                                <li className="text-slate-400">Huella del documento: {r.documentSha256.slice(0, 16)}…{r.signedDocumentSha256 ? ` · de la copia firmada: ${r.signedDocumentSha256.slice(0, 16)}…` : ''}</li>
+                                            </ol>
+                                        )}
+                                    </div>
+                                );
+                            })}
+                            {lab.puedeGestionarFirmas && !pendiente && kind === 'cpd' && !d?.cpd.signedAt && <Button size="sm" icon={PenLine} onClick={() => abrirPedirFirma(e, 'cpd')}>Pedir la firma del CPD en la app</Button>}
+                            {lab.puedeGestionarFirmas && kind === 'contract' && sinFirmar.map(c => (
+                                <Button key={c.id} size="sm" icon={PenLine} onClick={() => abrirPedirFirma(e, 'contrato', c)}>Pedir la firma del contrato {c.contractKey} en la app</Button>
+                            ))}
+                        </div>
+                    );
+                };
                 const cuerpo = {
                     doc: d && (
                         <div className="space-y-1">
@@ -457,6 +599,7 @@ export default function LaboralView() {
                                 <Button size="sm" variant="ghost" icon={ArrowUpRight} onClick={() => { window.location.hash = `#/peticiones/${e.petId}`; }}>Declaraciones del art. 8 en la petición</Button>
                             </div>
                             <p className="text-[11px] text-slate-400">El CPD firmado y las declaraciones son de la petición: valen para todas sus personas.</p>
+                            {firmas && <Firmas lista={firmas.cpd} kind="cpd" />}
                         </div>
                     ),
                     contrato: d && (
@@ -474,6 +617,7 @@ export default function LaboralView() {
                                 </div>
                             ))}
                             {lab.puede.contrato && <Button size="sm" variant={d.contracts.some(c => c.status === 'active') ? 'ghost' : 'secondary'} icon={Plus} onClick={() => abrirAccion('contrato', e)}>Registrar contrato</Button>}
+                            {firmas && <Firmas lista={firmas.contrato} kind="contract" />}
                         </div>
                     ),
                     prl: d && (
@@ -583,8 +727,9 @@ export default function LaboralView() {
                 const set = (k, v) => setAccion(a => ({ ...a, datos: { ...a.datos, [k]: v } }));
                 const archivo = (k) => (f) => setAccion(a => ({ ...a, archivos: { ...a.archivos, [k]: f } }));
                 const fechaCampo = (k, label, hint) => <Field label={label} hint={hint}><TextInput type="date" value={datos[k] || ''} onChange={(ev) => set(k, ev.target.value)} /></Field>;
-                const titulos = { cpd: 'CPD firmado por la empresa', contrato: contrato ? `Contrato ${contrato.contractKey}` : 'Registrar contrato', formacion: 'Formación PRL', salud: 'Vigilancia de la salud', epi: 'Entrega de EPI', alta: 'Alta en la Seguridad Social', anular: `Anular el contrato ${contrato?.contractKey}` };
+                const titulos = { enlace: 'Enlace para firmar', anularFirma: 'Anular la solicitud de firma', pedirFirma: accion.kind === 'cpd' ? 'Pedir la firma del CPD' : `Pedir la firma del contrato ${contrato?.contractKey || ''}`, cpd: 'CPD firmado por la empresa', contrato: contrato ? `Contrato ${contrato.contractKey}` : 'Registrar contrato', formacion: 'Formación PRL', salud: 'Vigilancia de la salud', epi: 'Entrega de EPI', alta: 'Alta en la Seguridad Social', anular: `Anular el contrato ${contrato?.contractKey}` };
                 const bloquea = ['cpd', 'contrato', 'formacion', 'salud', 'alta'].includes(tipo);
+                const conMotivo = ['anular', 'anularFirma'].includes(tipo);
                 const claves = lab.claves.filter(k => k.duration === 'temporary' && k.active && (datos.kind === 'substitution' ? /sustituci/i.test(k.name) : /producci/i.test(k.name)));
                 return (
                     <Modal
@@ -592,13 +737,28 @@ export default function LaboralView() {
                         subtitle={`${e.nombre} · ${e.petId} · Plaza ${e.plaza}`}
                         onClose={() => setAccion(null)}
                         size="max-w-md"
-                        footer={<>
+                        footer={tipo === 'enlace' ? <Button onClick={() => setAccion(null)}>Cerrar</Button> : <>
                             <Button onClick={() => setAccion(null)}>Cancelar</Button>
-                            <Button variant={tipo === 'anular' ? 'danger' : 'primary'} icon={tipo === 'anular' ? X : CheckCircle2} disabled={guardando || (tipo === 'anular' && !datos.motivo.trim())} onClick={registrar}>{guardando ? 'Guardando…' : tipo === 'anular' ? 'Anular' : 'Registrar'}</Button>
+                            <Button variant={conMotivo ? 'danger' : 'primary'} icon={conMotivo ? X : CheckCircle2} disabled={guardando || (conMotivo && !datos.motivo.trim()) || (tipo === 'pedirFirma' && !datos.documentId && !accion.archivos.pdf)} onClick={registrar}>{guardando ? 'Guardando…' : conMotivo ? 'Anular' : tipo === 'pedirFirma' ? 'Crear la solicitud' : 'Registrar'}</Button>
                         </>}
                     >
                         <div className="space-y-4 text-xs">
-                            {tipo !== 'anular' && (bloquea
+                            {tipo === 'enlace' && <>
+                                <p className="text-slate-600">El navegador no ha dejado copiarlo. Selecciónalo y cópialo a mano:</p>
+                                <input readOnly value={datos.url} onFocus={(ev) => ev.target.select()} autoFocus className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs font-mono" />
+                            </>}
+                            {tipo === 'pedirFirma' && <>
+                                <p className="text-slate-600">{accion.kind === 'cpd' ? 'Firma primero la ETT y después el contacto del cliente que firma los CPD (con un enlace, hasta que tenga cuenta).' : `Firma primero ${e.nombre.split(' ')[0]} (le llega un enlace por WhatsApp y confirma los 4 últimos de su DNI/NIE) y después la ETT.`} Al firmar todos, el paso queda hecho.</p>
+                                <Field label="PDF que se firma" hint={accion.kind === 'cpd' ? 'De los documentos de la petición.' : 'De los documentos del expediente.'}>
+                                    <Select value={datos.documentId} onChange={(ev) => set('documentId', ev.target.value)}>
+                                        <option value="">{datos.documentos === null ? 'Cargando…' : datos.documentos.length ? 'Elige uno' : 'No hay documentos: súbelo abajo'}</option>
+                                        {(datos.documentos || []).map(x => <option key={x.id} value={x.id}>{x.nombre} · {x.tipo}</option>)}
+                                    </Select>
+                                </Field>
+                                <CampoArchivo label="O súbelo ahora (PDF)" onChange={archivo('pdf')} />
+                                <p className="text-[11px] text-slate-500">Una vez creada, el documento no se puede cambiar: si cambia, hay que anular la solicitud y crear otra.</p>
+                            </>}
+                            {tipo !== 'enlace' && tipo !== 'pedirFirma' && !conMotivo && (bloquea
                                 ? <Notice tone="warning" icon={Lock}>Sin esto, {e.nombre.split(' ')[0]} no puede empezar.</Notice>
                                 : <p className="text-[11px] text-slate-500">Si falta, solo avisa: no impide empezar.</p>)}
                             {tipo === 'cpd' && <>
@@ -661,7 +821,7 @@ export default function LaboralView() {
                                 {fechaCampo('ssRegistrationDate', 'Fecha de efectos del alta', 'Tiene que ser anterior al inicio (o el mismo día).')}
                                 <CampoArchivo label={`Justificante del alta${e.detalle?.ssRegistration.documentId ? ' (ya adjunto: elige otro para sustituirlo)' : ' (obligatorio)'}`} hint="El de Sistema RED, en PDF." onChange={archivo('ssRegistrationDocumentId')} />
                             </>}
-                            {tipo === 'anular' && <Field label="Motivo de la anulación"><TextInput value={datos.motivo} onChange={(ev) => set('motivo', ev.target.value)} placeholder="Por ejemplo: registrado por error" autoFocus /></Field>}
+                            {conMotivo && <Field label="Motivo de la anulación"><TextInput value={datos.motivo} onChange={(ev) => set('motivo', ev.target.value)} placeholder="Por ejemplo: registrado por error" autoFocus /></Field>}
                         </div>
                     </Modal>
                 );

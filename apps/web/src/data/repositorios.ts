@@ -1,6 +1,12 @@
 // Contrato de la capa de datos. Las pantallas solo conocen esto: no saben si los datos vienen de la API
 // (api.ts) o son de ejemplo (memoria.ts). Cada operación corresponde a una ruta de apps/api.
 import type {
+  PublicSignature,
+  SignatureChannel,
+  SignatureLink,
+  SignatureRequest,
+  SignatureRequestCreate,
+  SignatureRequestQuery,
   EmploymentContractCreate,
   EmploymentContractUpdate,
   HiringFile,
@@ -399,6 +405,29 @@ export interface Repositories {
     addContract(id: string, data: EmploymentContractCreate): Promise<HiringFile>;
     updateContract(contractId: string, data: EmploymentContractUpdate): Promise<HiringFile>;
     cancelContract(contractId: string, reason: string): Promise<HiringFile>;
+  };
+  /** Firma simple en la app (fase 7, firma-backend.md). */
+  signatures: {
+    list(query?: SignatureRequestQuery): Promise<Page<SignatureRequest>>;
+    /** Con las evidencias. */
+    get(id: string): Promise<SignatureRequest>;
+    create(data: SignatureRequestCreate): Promise<SignatureRequest>;
+    cancel(id: string, reason: string): Promise<SignatureRequest>;
+    /** Genera el enlace de un firmante (persona o cliente) e invalida el anterior. El token solo viene aquí. */
+    link(signerId: string): Promise<SignatureLink>;
+    /** Anota que la ETT pulsó «enviar» y por qué canal. */
+    markSent(signerId: string, channel: SignatureChannel): Promise<SignatureRequest | void>;
+    /** Firma con su sesión en nombre de la ETT (signatures.sign_ett). */
+    signEtt(signerId: string, data: { acceptedText: string; documentSha256: string }): Promise<SignatureRequest>;
+  };
+  /** Página pública de firma, sin sesión: todo por el token del enlace. */
+  publicSignatures: {
+    get(token: string): Promise<PublicSignature>;
+    verify(token: string, code: string): Promise<{ verified: boolean; attemptsLeft: number }>;
+    /** Tras verificar: URL firmada de 5 minutos. */
+    document(token: string): Promise<{ url: string; sha256: string; expiresIn: number; signed?: boolean }>;
+    sign(token: string, data: { acceptedText: string; documentSha256: string }): Promise<PublicSignature>;
+    reject(token: string, reason: string): Promise<PublicSignature | void>;
   };
   /** Auditoría de accesos a datos personales (privacy.audit). */
   accessLog: {

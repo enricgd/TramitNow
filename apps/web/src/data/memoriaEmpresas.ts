@@ -220,6 +220,8 @@ let alAbrirDocumentoDeCandidato: (d: StoredDocument) => void = () => {};
 export const alDescargarDocumentoDeCandidato = (f: (d: StoredDocument) => void) => { alAbrirDocumentoDeCandidato = f; };
 
 /** Centro y contacto de ejemplo por id (los usan las peticiones de ejemplo, memoriaPeticiones.ts). */
+/** De qué ficha es un documento (memoriaFirmas.ts: la petición o el expediente del PDF que se firma). */
+export const documentoDemo = (documentId: string) => documents.find((d) => d.id === documentId && !d.deletedAt);
 export const clientePorId = (clientId: string) => clients.find((c) => c.id === clientId);
 export const centroPorId = (centerId: string | null) => (centerId ? centers.find((c) => c.id === centerId) : undefined);
 export const contactoPorId = (contactId: string | null) => (contactId ? contacts.find((c) => c.id === contactId) : undefined);

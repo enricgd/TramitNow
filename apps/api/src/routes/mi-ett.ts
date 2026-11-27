@@ -200,11 +200,14 @@ const settingsFields = {
     .openapi({ description: 'Días desde el inicio del contrato para comunicarlo a Contrat@ (10 por defecto) [verificar]' }),
   basicCopyDays: z.number().int().min(1).max(60)
     .openapi({ description: 'Días desde la firma para entregar la copia básica (10 por defecto) [verificar]' }),
+  signatureLinkDays: z.number().int().min(1).max(60).openapi({ description: 'Días que vale un enlace de firma (7 por defecto)' }),
+  signatureRequestDays: z.number().int().min(1).max(365).openapi({ description: 'Días que vale una solicitud de firma (30 por defecto)' }),
 };
 const TenantSettingsSchema = z.object(settingsFields).openapi('TenantSettings');
 const settingsColumns = (tx: Tx) => tx`
   quote_min_margin_percent::float8 as quote_min_margin_percent, quote_no_response_days, candidate_pool_retention_months,
-  candidate_document_notice_days, access_log_retention_months, contract_communication_days, basic_copy_days
+  candidate_document_notice_days, access_log_retention_months, contract_communication_days, basic_copy_days,
+  signature_link_days, signature_request_days
 `;
 const TenantSettingsUpdate = z.strictObject(settingsFields).partial().openapi('TenantSettingsUpdate');
 

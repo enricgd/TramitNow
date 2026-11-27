@@ -144,6 +144,10 @@ const HiringFileSchema = z
       recordedAt: Timestamp.nullable(),
     }),
     contracts: z.array(ContractSchema),
+    signatures: z.array(z.object({
+      id: z.guid(), kind: z.enum(['employment_contract', 'cpd']), status: z.enum(['pending', 'signed']),
+      employmentContractId: z.guid().nullable(), signed: z.number().int(), total: z.number().int(), signedDocumentId: z.guid().nullable(),
+    })).openapi({ description: 'Firmas en la app pendientes o hechas: del contrato del expediente y del CPD de la petición (detalle en /v1/signature-requests/{id})' }),
     cpd: z.object({
       preCpdStatus: z.string(),
       signedAt: z.string().nullable(),
@@ -318,6 +322,24 @@ async function loadCandidateDocs(tx: Tx, tenantId: string, candidateIds: string[
   `;
 }
 
+interface SignatureRow {
+  id: string; kind: string; status: string; requestId: string; hiringFileId: string | null; employmentContractId: string | null;
+  completedAt: string | null; signedDocumentId: string | null; signed: number; total: number;
+}
+/** Solicitudes de firma en la app de los contratos de los expedientes y de los CPD de sus peticiones (pendientes y firmadas). */
+async function loadSignatures(tx: Tx, tenantId: string, requestIds: string[]) {
+  if (!requestIds.length) return [];
+  return tx<SignatureRow[]>`
+    select s.id, s.kind, s.status, s.request_id, s.hiring_file_id, s.employment_contract_id,
+           to_char(s.completed_at at time zone 'Europe/Madrid', 'YYYY-MM-DD') as completed_at, s.signed_document_id,
+           (select count(*)::int from public.signature_signers g where g.signature_request_id = s.id and g.status = 'signed') as signed,
+           (select count(*)::int from public.signature_signers g where g.signature_request_id = s.id) as total
+    from public.signature_requests s
+    where s.tenant_id = ${tenantId} and s.request_id in ${tx(requestIds)} and s.status in ('pending', 'signed')
+      and s.kind in ('employment_contract', 'cpd')
+  `;
+}
+
 async function compute(tx: Tx, tenantId: string, rows: FileRow[]) {
   const [settings] = await tx<{ contractCommunicationDays: number; basicCopyDays: number }[]>`
     select contract_communication_days, basic_copy_days from public.tenants where id = ${tenantId}
@@ -325,6 +347,15 @@ async function compute(tx: Tx, tenantId: string, rows: FileRow[]) {
   const art8 = await loadArt8(tx, tenantId, [...new Set(rows.map((r) => r.requestId))]);
   const contracts = await loadContracts(tx, tenantId, rows.map((r) => r.id));
   const docs = await loadCandidateDocs(tx, tenantId, [...new Set(rows.map((r) => r.candidateId))]);
+  const sigs = await loadSignatures(tx, tenantId, [...new Set(rows.map((r) => r.requestId))]);
+  // Un contrato o un CPD firmados en la app cuentan como firmados (con la copia firmada como documento).
+  for (const k of contracts) {
+    const s = sigs.filter((x) => x.employmentContractId === k.id);
+    const done = s.find((x) => x.status === 'signed');
+    if (!k.signedAt && done) Object.assign(k, { signedAt: done.completedAt, documentId: done.signedDocumentId });
+    const pending = s.find((x) => x.status === 'pending');
+    k.signature = pending ? { signed: pending.signed, total: pending.total } : null;
+  }
   const now = today();
   return rows.map((r) => {
     const own = docs.filter((d) => d.candidateId === r.candidateId);
@@ -342,7 +373,13 @@ async function compute(tx: Tx, tenantId: string, rows: FileRow[]) {
         expiring: own.filter((d) => d.expiresOn && d.typeCode !== 'candidate_id_document').map((d) => ({ name: d.typeName, expiresOn: d.expiresOn! })),
         pendingValidation: own.filter((d) => d.status === 'pending').length,
       },
-      cpd: { preCpdStatus: r.preCpdStatus, signedAt: r.cpdSignedAt, art8: art8.get(r.requestId)!.input },
+      cpd: (() => {
+        const s = sigs.filter((x) => x.kind === 'cpd' && x.requestId === r.requestId);
+        const done = s.find((x) => x.status === 'signed');
+        const pending = s.find((x) => x.status === 'pending');
+        return { preCpdStatus: r.preCpdStatus, signedAt: r.cpdSignedAt ?? done?.completedAt ?? null, art8: art8.get(r.requestId)!.input,
+          signature: pending ? { signed: pending.signed, total: pending.total } : null };
+      })(),
       contracts: contracts.filter((k) => k.hiringFileId === r.id),
       prl: {
         trainingDate: r.prlTrainingDate,
@@ -353,7 +390,8 @@ async function compute(tx: Tx, tenantId: string, rows: FileRow[]) {
       ss: { date: r.ssRegistrationDate, document: r.ssRegistrationDocumentId !== null },
       settings: settings!,
     });
-    return { row: r, status, art8: art8.get(r.requestId)!, contracts: contracts.filter((k) => k.hiringFileId === r.id), docs: own, settings: settings! };
+    return { row: r, status, art8: art8.get(r.requestId)!, contracts: contracts.filter((k) => k.hiringFileId === r.id), docs: own, settings: settings!,
+      signatures: sigs.filter((x) => x.hiringFileId === r.id || (x.kind === 'cpd' && x.requestId === r.requestId)) };
   });
 }
 type Computed = Awaited<ReturnType<typeof compute>>[number];
@@ -400,6 +438,10 @@ function presentFile(x: Computed): HiringFileOut {
       contrataDueDate: addDays(k.startDate, x.settings.contractCommunicationDays), basicCopyDeliveredAt: k.basicCopyDeliveredAt,
       basicCopyDocumentId: k.basicCopyDocumentId, basicCopyDueDate: k.signedAt ? addDays(k.signedAt, x.settings.basicCopyDays) : null,
       status: k.status, cancelReason: k.cancelReason, notes: k.notes, createdByName: k.createdByName, createdAt: k.createdAt,
+    })),
+    signatures: x.signatures.map((s) => ({
+      id: s.id, kind: s.kind as 'employment_contract' | 'cpd', status: s.status as 'pending' | 'signed',
+      employmentContractId: s.employmentContractId, signed: s.signed, total: s.total, signedDocumentId: s.signedDocumentId,
     })),
     cpd: {
       preCpdStatus: r.preCpdStatus,

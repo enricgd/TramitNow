@@ -15,6 +15,8 @@ import {
   type HiringFileQuery,
   type HiringFileUpdate,
   type ServiceRequest,
+  type SignatureRequest,
+  type SignatureSigner,
 } from '../../data';
 import { useSesion } from '../../sesion';
 import { mensajeError as mensajeErrorComun } from '../comun/datos';
@@ -55,6 +57,12 @@ export function useLaboral() {
   // Todos los abiertos de la sucursal: desplegable de peticiones y vista por petición
   const todos = useData((r) => r.hiringFiles.list({ branchId, limit: 200 }), [branchId]);
   const tipos = useData((r) => r.catalogItems.list({ type: 'document_type', status: 'active', limit: 200 }).then((p) => p.data, () => [] as CatalogItem[]), []);
+  // Bandeja «Pendientes de firmar»: lo que le toca firmar a quien mira (firmante de la ETT)
+  const porFirmar = useData(
+    (r) => r.signatures.list({ status: 'pending', awaitingRole: 'ett', limit: 100 })
+      .then((p) => p.data.filter((x) => x.signers.find((f) => f.status !== 'signed')?.role === 'ett'), () => [] as SignatureRequest[]),
+    [],
+  );
   const claves = useData((r) => r.catalogs.contractKeys().catch(() => [] as ContractKey[]), []);
 
   const expedientes = useMemo(() => (lista.data?.data ?? []).map(expedienteVista), [lista.data]);
@@ -92,7 +100,7 @@ export function useLaboral() {
     [detalle, todosVista],
   );
 
-  const recargar = useCallback(() => { lista.reload(); todos.reload(); }, [lista, todos]);
+  const recargar = useCallback(() => { lista.reload(); todos.reload(); porFirmar.reload(); }, [lista, todos, porFirmar]);
   /** Ficha completa del expediente (contratos, PRL, alta, CPD y documentación). */
   const abrir = useCallback(async (id: string) => expedienteVista(await repos.hiringFiles.get(id)), []);
   const tras = useCallback(async (p: Promise<HiringFile>) => {
@@ -144,6 +152,72 @@ export function useLaboral() {
     return abrir(e.id);
   }, [subir, recargar, abrir]);
 
+  // ---- Firma simple en la app (firma-backend.md) ----------------------------------------------------------------
+
+  /** Solicitudes de firma del expediente: las de sus contratos y las del CPD de su petición. */
+  const firmasDe = useCallback(async (e: ExpedienteVista) => {
+    const [contratos, cpd] = await Promise.all([
+      repos.signatures.list({ hiringFileId: e.id, kind: 'employment_contract', limit: 50 }).then((p) => p.data, () => [] as SignatureRequest[]),
+      repos.signatures.list({ requestId: e._requestId, kind: 'cpd', limit: 50 }).then((p) => p.data, () => [] as SignatureRequest[]),
+    ]);
+    return { contrato: contratos, cpd };
+  }, []);
+  /** Ficha de una solicitud, con sus evidencias. */
+  const evidencias = useCallback((r: SignatureRequest) => repos.signatures.get(r.id).then((x) => x.evidence ?? []), []);
+  /** Documentos que se pueden mandar a firmar: los del expediente (contrato) o los de la petición (CPD). */
+  const documentosParaFirmar = useCallback(async (e: ExpedienteVista, kind: 'contrato' | 'cpd') => {
+    const p = await repos.documents.list(kind === 'contrato' ? { entityType: 'hiring_file', entityId: e.id, limit: 100 } : { entityType: 'request', entityId: e._requestId, limit: 100 });
+    return p.data.filter((d) => !d.deletedAt).map((d) => ({ id: d.id, nombre: d.name, tipo: d.typeName }));
+  }, []);
+  /**
+   * Pide la firma: del contrato (la persona y después la ETT) o del CPD (la ETT y después el contacto del cliente que
+   * firma los CPD). `archivo`: el PDF, si se sube ahora (si no, `documentId` de uno que ya está).
+   */
+  const pedirFirma = useCallback(async (e: ExpedienteVista, kind: 'contrato' | 'cpd', d: { contractId?: string; documentId?: string; archivo?: File | null }) => {
+    let documentId = d.documentId;
+    if (d.archivo) documentId = await subir(kind === 'contrato' ? 'contrato' : 'cpd', kind === 'contrato' ? 'hiring_file' : 'request', kind === 'contrato' ? e.id : e._requestId, d.archivo);
+    if (!documentId) throw new ApiError(400, 'validacion', 'Elige o sube el PDF que hay que firmar');
+    if (kind === 'contrato') {
+      return repos.signatures.create({ documentId, kind: 'employment_contract', employmentContractId: d.contractId, ordered: true, signers: [{ role: 'worker' }, { role: 'ett' }] });
+    }
+    const pet = await repos.requests.get(e._requestId);
+    if (!pet.clientSignerContactId) throw new ApiError(422, 'validacion', 'La petición no tiene contacto del cliente que firme los CPD: elígelo en «Datos del servicio»');
+    return repos.signatures.create({ documentId, kind: 'cpd', ordered: true, signers: [{ role: 'ett' }, { role: 'client', clientContactId: pet.clientSignerContactId }] });
+  }, [subir]);
+  /**
+   * Abre WhatsApp con el mensaje de la API (saludo y enlace) y anota el envío. La ventana se abre al pulsar (si no, el
+   * navegador la bloquea) y aquí se le pone la dirección. Cada enlace nuevo invalida el anterior.
+   */
+  const enviarWhatsApp = useCallback(async (f: SignatureSigner) => {
+    const ventana = window.open('about:blank', '_blank');
+    try {
+      const l = await repos.signatures.link(f.id);
+      if (!l.whatsappUrl) throw new ApiError(422, 'validacion', 'No tiene teléfono: copia el enlace y envíalo por otro medio');
+      if (ventana) ventana.location.href = l.whatsappUrl;
+      else window.location.href = l.whatsappUrl;
+      await repos.signatures.markSent(f.id, 'whatsapp');
+    } catch (e) {
+      ventana?.close();
+      throw e;
+    }
+  }, []);
+  /** Genera el enlace, lo copia y anota el envío. Si el navegador no deja copiar, devuelve el enlace para copiarlo a mano. */
+  const copiarEnlace = useCallback(async (f: SignatureSigner) => {
+    const l = await repos.signatures.link(f.id);
+    const copiado = await navigator.clipboard.writeText(l.url).then(() => true, () => false);
+    await repos.signatures.markSent(f.id, 'copy');
+    return { url: l.url, copiado };
+  }, []);
+  const anularFirma = useCallback(async (r: SignatureRequest, motivo: string) => { const x = await repos.signatures.cancel(r.id, motivo); recargar(); return x; }, [recargar]);
+  /** Firma con su sesión en nombre de la ETT: con el texto de aceptación y la huella del documento que se enseña. */
+  const firmarComoEtt = useCallback(async (r: SignatureRequest) => {
+    const f = r.signers.find((x) => x.role === 'ett' && x.status === 'pending');
+    if (!f) throw new ApiError(409, 'conflicto', 'No hay firma de la ETT pendiente');
+    const x = await repos.signatures.signEtt(f.id, { acceptedText: r.acceptanceText, documentSha256: r.documentSha256 });
+    recargar();
+    return x;
+  }, [recargar]);
+
   const verDocumento = useCallback(async (documentId: string) => {
     if (documentId.startsWith('demo-')) throw new ApiError(404, 'no_encontrado', 'En la demo, los justificantes de ejemplo no tienen archivo');
     const url = await repos.documents.downloadUrl(documentId);
@@ -169,6 +243,17 @@ export function useLaboral() {
     anularContrato,
     registrarCpdFirmado,
     verDocumento,
+    firmasDe,
+    porFirmar: porFirmar.data ?? [],
+    pedirFirma,
+    enviarWhatsApp,
+    copiarEnlace,
+    anularFirma,
+    firmarComoEtt,
+    evidencias,
+    documentosParaFirmar,
+    puedeFirmarEtt: permisos.includes('signatures.sign_ett'),
+    puedeGestionarFirmas: permisos.includes('signatures.manage'),
     // Un permiso por tipo de paso (decisión 22). El CPD firmado también pide requests.manage.
     puede: {
       documentacion: permisos.includes('hiring_files.documentation'),

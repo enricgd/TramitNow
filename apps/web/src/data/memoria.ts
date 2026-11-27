@@ -8,6 +8,7 @@ import { memoryMiEttRepositories } from './memoriaMiEtt';
 import { memoryCandidateRepositories } from './memoriaCandidatos';
 import { memoryRequestRepositories } from './memoriaPeticiones';
 import { memoryHiringFileRepositories } from './memoriaExpedientes';
+import { memorySignatureRepositories } from './memoriaFirmas';
 import { seleccionDemo } from './memoriaPeticionesSeleccion';
 import { memoryQuoteRepositories } from './memoriaPresupuestos';
 import type { CatalogRepository, Repositories } from './repositorios';
@@ -109,8 +110,9 @@ const roles: Role[] = [
     'labor_catalogs.manage', 'clients.manage', 'quotes.manage', 'quotes.approve_margin', 'quotes.view_costs',
     'requests.manage', 'candidates.manage', 'personal_data.view', 'privacy.manage', 'privacy.audit',
     'hiring_files.view', 'hiring_files.documentation', 'hiring_files.cpd', 'hiring_files.contract', 'hiring_files.prl', 'hiring_files.ss',
+    'signatures.manage', 'signatures.sign_ett',
   ]),
-  role(31, 'laboral', 'Laboral', 'tenant', ['module.laboral', 'addresses.write', 'labor_catalogs.manage', 'hiring_files.view', 'hiring_files.documentation', 'hiring_files.cpd', 'hiring_files.contract', 'hiring_files.prl', 'hiring_files.ss']),
+  role(31, 'laboral', 'Laboral', 'tenant', ['module.laboral', 'addresses.write', 'labor_catalogs.manage', 'hiring_files.view', 'hiring_files.documentation', 'hiring_files.cpd', 'hiring_files.contract', 'hiring_files.prl', 'hiring_files.ss', 'signatures.manage']),
   role(32, 'director_zona', 'Director de zona', 'branches', ['module.laboral', 'module.seleccion', 'module.comercial', 'addresses.write']),
   role(33, 'seleccion', 'Selección', 'branch', ['module.seleccion', 'addresses.write']),
   role(34, 'comercial', 'Comercial', 'branch', ['module.comercial', 'addresses.write']),
@@ -520,6 +522,7 @@ export function memoryRepositories(): Repositories {
     ...memoryRequestRepositories(),
     ...memoryCandidateRepositories(miEtt.tenantSettings.get),
     ...memoryHiringFileRepositories(),
+    ...memorySignatureRepositories(),
     // La selección se crea una vez y la pantalla trabaja sobre su copia.
     requestSelection: { get: () => delay(seleccion ??= seleccionDemo()) },
     search: sampleSearch(false),

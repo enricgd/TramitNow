@@ -978,6 +978,11 @@ Notas: Puede disparar eventos de comunicación y generación documental.
 > - **Vigilancia de la salud**: solo apto, no apto o renuncia y la fecha (RGPD).
 > - **Permisos por paso** (pregunta 22): ver, documentación, CPD, contrato, PRL y alta.
 
+> Firma simple en la app (27/11/2026, pregunta 1): solicitudes de firma con la huella del PDF fijada, firmantes en orden
+> (trabajador y cliente con enlace de un solo uso y los 4 últimos caracteres de su documento; la ETT con su sesión),
+> evidencias que solo se añaden y copia con hoja de evidencias. Sin proveedor; interfaz preparada para la firma avanzada
+> (preguntas 2 y 3). [verificar] validez en el contrato de trabajo y el CPD, y plazo de conservación de las evidencias.
+
 #### candidates
 
 Candidatos/personas disponibles para asignación.

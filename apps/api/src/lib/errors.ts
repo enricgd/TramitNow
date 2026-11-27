@@ -27,6 +27,12 @@ export const errorCodes = [
   'requiere_aprobacion',
   'cpd_incompleto',
   'art8_bloqueado',
+  'enlace_no_valido',
+  'enlace_caducado',
+  'enlace_bloqueado',
+  'verificacion_fallida',
+  'documento_cambiado',
+  'firma_fuera_de_orden',
 ] as const;
 export type ErrorCode = (typeof errorCodes)[number];
 
@@ -98,6 +104,7 @@ const checkMessages: Record<string, string> = {
  * español para el usuario y se devuelve tal cual, con ese estado HTTP y código.
  *   TN409 conflicto · TN422 validación · TNUSE en uso (no se puede eliminar) · TNRET conservación obligatoria
  *   TNSAL salario por debajo del convenio (presupuestos) · TNAPR margen bajo el mínimo sin aprobar (presupuestos)
+ *   TNDOC documento de firma cambiado · TNORD firma fuera de orden · TNLNK enlace de firma no válido · TNEXP enlace caducado
  */
 const businessRuleStatus = {
   TN409: [409, 'conflicto'],
@@ -106,6 +113,10 @@ const businessRuleStatus = {
   TNRET: [409, 'conservacion_obligatoria'],
   TNSAL: [422, 'salario_bajo_convenio'],
   TNAPR: [409, 'requiere_aprobacion'],
+  TNDOC: [409, 'documento_cambiado'],
+  TNORD: [409, 'firma_fuera_de_orden'],
+  TNLNK: [404, 'enlace_no_valido'],
+  TNEXP: [410, 'enlace_caducado'],
 } as const;
 
 /** Traduce los errores de Postgres que puede provocar el cliente; el resto son errores internos. */
