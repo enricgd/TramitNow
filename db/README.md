@@ -682,6 +682,24 @@ Además:
 el CPD firmado, el art. 8, el contrato firmado que cubra el inicio, la formación PRL, la vigilancia de la salud y el
 alta anterior al inicio; la documentación, el EPI, Contrat@ y la copia básica solo avisan (pregunta 21 aplazada).
 
+## Fase 7: firma simple en la app
+
+Migración `20261127000100_signatures.sql` (decisión de Enric del 27/11/2026, pregunta 1). Tests:
+`db/tests/22_firma.sql` y `apps/api/test/firma.test.ts`. Firma electrónica simple (eIDAS art. 3.10, Ley 6/2020): vale
+lo que valgan sus evidencias [verificar con la asesoría para el contrato de trabajo y el CPD].
+
+| Tabla | Qué |
+|---|---|
+| `signature_requests` | Solicitud de firma sobre un PDF de `documents` del expediente (contrato) o de la petición (CPD). Guarda el SHA-256 del fichero, que no cambia (`signature_requests_before_write`). Estado `pending`, `signed`, `rejected`, `expired` (a los `tenants.signature_request_days`, 30) o `cancelled`; con orden opcional. Al completarse, la copia con la hoja de evidencias (`signed_document_id` y su hash). Una sola pendiente por contrato y por CPD |
+| `signature_signers` | Firmantes: `worker` (la persona del expediente), `client` (un contacto del cliente con documento) o `ett` (el representante de Mi ETT; firma un usuario con `signatures.sign_ett`). Enlace de un solo uso: solo el hash del token, caducidad (`tenants.signature_link_days`, 7), verificación con los 4 últimos caracteres del documento y 5 intentos (al quinto se borra el hash). Con sesión solo se crean: los cambian las funciones |
+| `signature_evidence` | Evidencias: solo se añaden; ni la API ni postgres las cambian o borran (salvo al borrar la ETT o la solicitud entera). Hora del servidor, IP, navegador, hash del documento, método de identificación, texto aceptado, canal y usuario. Se conservan con el documento [verificar plazo] |
+
+Las rutas públicas no leen tablas: llaman a funciones `security definer` que reciben el hash del token
+(`signature_public_context`, `_verify`, `_event`, `_decide`). Las de la ETT, `signature_new_link`, `signature_log`
+(creada, enviada, anulada) y `signature_session_sign`. Al completarse, la API genera la copia y llama a
+`signature_complete`. Un contrato o un CPD firmados así cuentan como firmados en los expedientes (lo calcula la API).
+Permisos: `signatures.manage` (admin y laboral) y `signatures.sign_ett` (admin).
+
 ## Probar en local
 
 Requisitos: Docker Desktop. No hace falta `psql` en el Mac.
@@ -802,6 +820,9 @@ El Postgres del NAS está dentro de Docker (contenedor `supabase-db`) y solo se 
 
 11. Expedientes (desde la fase 7): solo `migrate.sh`; da a cada ETT los permisos por paso, los tipos de documento de
     los expedientes y abre el expediente de las candidaturas que ya estaban confirmadas.
+
+12. Firma en la app (desde el 27/11): `migrate.sh` y desplegar la API. Los enlaces van a
+    `<INVITE_REDIRECT_URL>firmar/<token>` (o `SIGNATURE_URL_BASE` si se pone): la web tiene que tener esa página.
 
 ### ETT de demostración y primer usuario
 

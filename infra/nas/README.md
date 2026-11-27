@@ -326,6 +326,8 @@ Qué crea:
   retirados) y candidaturas en todas las etapas hasta «confirmada».
 - 9 expedientes (fase 7) de las candidaturas confirmadas: completos, listos, pendientes y uno bloqueado («no apto»), con
   declaraciones del art. 8, CPD firmados, contratos, PRL y altas. Necesita la migración de la fase 7.
+- 2 contratos con firma en la app: uno firmado (enlace del trabajador y firma de la ETT) y otro enviado y pendiente.
+  Necesita la migración de la firma (27/11).
 
 Todo es ficticio:
 

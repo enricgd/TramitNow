@@ -388,6 +388,9 @@ const data = await withTenant(c, { permission: 'companies.manage' }, async (tx, 
 | `GET /v1/access-log`: auditoría de accesos | `privacy.audit` |
 | `GET /v1/hiring-files` (`?q=&requestId=&candidateId=&clientId=&branchId=&state=&missingStep=&startFrom=&startTo=`, con `facets`), `GET /v1/hiring-files/{id}` | un permiso `hiring_files.*` en la sucursal de la petición |
 | `PATCH /v1/hiring-files/{id}` (PRL y vigilancia de la salud: `hiring_files.prl`; alta: `hiring_files.ss`; inicio y notas: cualquier permiso de paso), `POST /v1/hiring-files/{id}/contracts`, `PATCH /v1/employment-contracts/{id}`, `POST /v1/employment-contracts/{id}/cancel` (ver "Expedientes") | `hiring_files.contract` para los contratos |
+| `POST /v1/signature-requests`, `POST /v1/signature-requests/{id}/cancel`, `POST /v1/signature-signers/{id}/link` · `/sent`; `GET /v1/signature-requests` (`?requestId=&hiringFileId=&employmentContractId=&status=&kind=`), `GET /v1/signature-requests/{id}` (ver "Firma") | `signatures.manage`; leer, quien ve la petición o sus expedientes |
+| `POST /v1/signature-signers/{id}/sign`: firma de la ETT con la sesión | `signatures.sign_ett` |
+| `GET /v1/public/signatures/{token}`, `POST …/verify`, `GET …/document`, `POST …/sign`, `POST …/reject` | sin sesión: el token del enlace |
 | `POST /v1/requests/{id}/declarations`, `PUT /v1/requests/{id}/cpd-signed`, `PUT /v1/requests/{id}/hazardous-exception` (art. 8 y CPD firmado) | `hiring_files.cpd` (las dos últimas, también `requests.manage`) |
 
 Los catálogos de la ETT y las direcciones usan la plantilla `src/lib/crud.ts` (rutas CRUD de una tabla por ETT
@@ -477,6 +480,17 @@ cálculo, que no cambian aunque el presupuesto cambie después (`conditions` en 
   trabajos especialmente peligrosos sin excepción. Bloquean el CPD previo (422 `art8_bloqueado`), el CPD firmado y el
   expediente; que falte una declaración avisa en el CPD previo (que la recoge para firmarla) y bloquea el expediente.
 - Vigilancia de la salud: solo apto, no apto o renuncia. Nunca el diagnóstico.
+
+### Firma
+
+- Firma electrónica simple sobre un PDF del expediente o de la petición (`src/routes/signatures.ts`). La API fija el
+  SHA-256 al crear la solicitud y lo vuelve a calcular al firmar: si el fichero cambió, 409 `documento_cambiado`.
+- Trabajador y contacto del cliente: enlace de un solo uso (`<web>/firmar/<token>`; solo se guarda el hash), con los 4
+  últimos caracteres de su documento y 5 intentos. Rutas públicas bajo `/v1/public/signatures/{token}`, montadas antes
+  de exigir el JWT; no leen tablas, llaman a funciones con el hash del token. La ETT firma con su sesión.
+- La API no envía nada: devuelve el enlace, el texto y `https://wa.me/…` (sin datos personales) y anota el canal.
+- Al firmar el último, `src/lib/signature-pdf.ts` añade la hoja de evidencias (proveedor `simple`; la interfaz
+  `SignatureProvider` es para conectar uno de firma avanzada) y la copia se guarda como documento.
 
 ### Documentos
 

@@ -24,6 +24,8 @@ const errorDescriptions = {
   404: 'No existe o es de otra ETT (`no_encontrado`)',
   409: 'Duplicado o estado que no lo permite (`conflicto`); presupuestos: margen bajo el mínimo sin aprobar (`requiere_aprobacion`); peticiones: faltan datos para el CPD (`cpd_incompleto`, con `details`)',
   422: 'Referencia a un registro que no existe en la ETT (`referencia_invalida`) o regla no cumplida (`validacion`); presupuestos: salario por debajo del convenio (`salario_bajo_convenio`)',
+  410: 'Enlace de firma caducado (`enlace_caducado`)',
+  423: 'Enlace de firma bloqueado por demasiados intentos (`enlace_bloqueado`)',
   503: 'El almacén de documentos no responde o no está configurado (`servicio_no_disponible`)',
 } as const;
 
