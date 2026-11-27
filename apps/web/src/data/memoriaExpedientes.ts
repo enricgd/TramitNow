@@ -133,6 +133,20 @@ async function crearEstado() {
 }
 const datos = () => (estado ??= crearEstado());
 
+/** Para la firma de ejemplo (memoriaFirmas.ts): los expedientes con su petición, persona y contratos. */
+export async function expedientesDemo() {
+  const e = await datos();
+  return e.expedientes.map((r) => ({ id: r.id, requestCode: r.requestCode, requestId: e.peticiones.get(r.requestCode)?.id ?? '', nombre: r.nombre, contratos: r.contracts }));
+}
+/** Firma completada: el contrato queda firmado con la copia firmada. */
+export async function contratoFirmadoDemo(hiringFileId: string, contractId: string, fecha: string, documentId: string) {
+  const r = (await datos()).expedientes.find((x) => x.id === hiringFileId);
+  const c = r?.contracts.find((x) => x.id === contractId);
+  if (!r || !c) return;
+  Object.assign(c, { signedAt: fecha, documentId, basicCopyDueDate: dia(fecha, AJUSTES.basicCopyDays) });
+  r.updatedAt = ahora();
+}
+
 /** El expediente como lo devuelve la API (ficha completa; el resumen es lo mismo sin el detalle). */
 async function vista(r: Registro, peticiones: Map<string, ServiceRequest>): Promise<HiringFile> {
   const p = peticiones.get(r.requestCode);

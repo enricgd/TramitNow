@@ -122,7 +122,8 @@ const INITIAL_CONTENIDO_COMUN = {
 // Plazas de cada petición (fase 6): en la demo vienen de la selección de ejemplo; si no, todas por cubrir.
 const renumerarPlazas = (lista, codigo) => lista.map((p, i) => ({ ...p, id: `PLZ-${codigo}-${String(i + 1).padStart(2, '0')}`, numero: i + 1 }));
 const plazaVacante = { estado: 'vacante', candidatoId: null, nombre: null, dni: null, telefono: null, email: null, fechaIncorporacion: null, contratoTipo: null, scoring: null, foto: null };
-const plazasVacantes = (p) => renumerarPlazas(Array.from({ length: p.solicitados }, () => ({ ...plazaVacante })), p.id.slice(-4));
+// En el listado (sin abrir la petición): las cubiertas que dice la API, y el resto por cubrir
+const plazasVacantes = (p) => renumerarPlazas(Array.from({ length: p.solicitados }, (_, i) => ({ ...plazaVacante, ...(i < (p.cubiertas || 0) ? { estado: 'cubierta' } : {}) })), p.id.slice(-4));
 const NOMBRE_CARNE = { carretilla: 'Carné de carretillero', manipulador: 'Manipulador/a de alimentos' };
 
 // Requisitos de la petición que se comprueban al proponer a alguien

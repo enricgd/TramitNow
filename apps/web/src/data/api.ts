@@ -232,6 +232,22 @@ export function apiRepositories(): Repositories {
     accessLog: {
       list: (query) => get('/access-log', query),
     },
+    signatures: {
+      list: (query) => get('/signature-requests', query),
+      get: (id) => get(`/signature-requests/${id}`),
+      create: (body) => request('POST', '/signature-requests', { body }),
+      cancel: (id, reason) => request('POST', `/signature-requests/${id}/cancel`, { body: { reason } }),
+      link: (signerId) => request('POST', `/signature-signers/${signerId}/link`),
+      markSent: (signerId, channel) => request('POST', `/signature-signers/${signerId}/sent`, { body: { channel } }),
+      signEtt: (signerId, body) => request('POST', `/signature-signers/${signerId}/sign`, { body }),
+    },
+    publicSignatures: {
+      get: (token) => get(`/public/signatures/${encodeURIComponent(token)}`),
+      verify: (token, code) => request('POST', `/public/signatures/${encodeURIComponent(token)}/verify`, { body: { code } }),
+      document: (token) => get(`/public/signatures/${encodeURIComponent(token)}/document`),
+      sign: (token, body) => request('POST', `/public/signatures/${encodeURIComponent(token)}/sign`, { body }),
+      reject: (token, reason) => request('POST', `/public/signatures/${encodeURIComponent(token)}/reject`, { body: { reason } }),
+    },
     hiringFiles: {
       list: (query) => get('/hiring-files', query),
       get: (id) => get(`/hiring-files/${id}`),

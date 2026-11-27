@@ -1467,3 +1467,118 @@ export type HiringFileFacets = {
   /** Empiezan en 7 días o menos y no están listos. */
   startingSoonNotReady: number;
 };
+
+// ---------------------------------------------------------------------------
+// Fase 7: firma simple en la app (firma-backend.md). Solicitud de firma sobre un PDF que ya es un documento (del
+// expediente para el contrato, de la petición para el CPD), con sus firmantes en orden y sus evidencias.
+// ---------------------------------------------------------------------------
+
+export type SignatureKind = 'employment_contract' | 'cpd' | 'other';
+export type SignatureStatus = 'pending' | 'signed' | 'rejected' | 'expired' | 'cancelled';
+export type SignatureRole = 'worker' | 'client' | 'ett';
+export type SignatureChannel = 'whatsapp' | 'email' | 'sms' | 'copy' | 'other';
+export type SignatureSigner = {
+  id: string;
+  position: number;
+  role: SignatureRole;
+  name: string;
+  candidateId: string | null;
+  clientContactId: string | null;
+  status: 'pending' | 'signed' | 'rejected';
+  /** Tiene un enlace sin usar, sin caducar y sin bloquear. */
+  linkActive: boolean;
+  linkExpiresAt: string | null;
+  verified: boolean;
+  failedAttempts: number;
+  linkSentAt: string | null;
+  linkChannel: SignatureChannel | null;
+  signedAt: string | null;
+  /** Usuario que firmó en nombre de la ETT. */
+  signedByName: string | null;
+  rejectedAt: string | null;
+  rejectReason: string | null;
+};
+export type SignatureEvidence = {
+  id: string;
+  event: string;
+  occurredAt: string;
+  signerId: string | null;
+  actorName: string | null;
+  ip: string | null;
+  userAgent: string | null;
+  documentSha256: string | null;
+  identificationMethod: string | null;
+  acceptedText: string | null;
+  channel: string | null;
+  details: Record<string, unknown>;
+};
+export type SignatureRequest = {
+  id: string;
+  requestId: string;
+  requestCode: string;
+  hiringFileId: string | null;
+  employmentContractId: string | null;
+  kind: SignatureKind;
+  title: string;
+  documentId: string;
+  documentName: string;
+  documentSha256: string;
+  acceptanceText: string;
+  ordered: boolean;
+  provider: string;
+  status: SignatureStatus;
+  expiresAt: string;
+  createdAt: string;
+  createdByName: string | null;
+  completedAt: string | null;
+  signedDocumentId: string | null;
+  signedDocumentSha256: string | null;
+  cancelledAt: string | null;
+  cancelReason: string | null;
+  signers: SignatureSigner[];
+  /** Solo en la ficha (get). */
+  evidence?: SignatureEvidence[];
+};
+export type SignatureRequestCreate = {
+  documentId: string;
+  kind: SignatureKind;
+  employmentContractId?: string;
+  title?: string;
+  ordered?: boolean;
+  signers: ({ role: 'worker' } | { role: 'client'; clientContactId: string } | { role: 'ett' })[];
+};
+export type SignatureRequestQuery = PageQuery & {
+  requestId?: string;
+  hiringFileId?: string;
+  employmentContractId?: string;
+  status?: SignatureStatus;
+  kind?: SignatureKind;
+  /** Pendientes con el turno de ese papel (bandeja de la ETT). Si la API no lo tiene, filtra la web. */
+  awaitingRole?: SignatureRole;
+};
+export type SignatureLink = { url: string; expiresAt: string; message: string; whatsappUrl: string | null };
+
+/** Página pública de firma (sin login): lo que ve quien abre el enlace. */
+export type PublicSignature = {
+  status: SignatureStatus;
+  kind: SignatureKind;
+  title: string;
+  ettName: string;
+  signerName: string;
+  signerRole: SignatureRole;
+  signerStatus: 'pending' | 'signed' | 'rejected';
+  requiresVerification: boolean;
+  verified: boolean;
+  attemptsLeft: number;
+  expiresAt: string | null;
+  /** Pendiente y sin firmas anteriores por hacer. */
+  canSign: boolean;
+  /** A quién se espera antes (si el orden importa). */
+  waitingFor: string | null;
+  acceptanceText: string;
+  documentSha256: string;
+  /** Resumen para el paso 2 (pedido al backend; si no viene, solo el título). */
+  summary?: { clientName: string | null; positionName: string | null; startDate: string | null; endDate: string | null } | null;
+  /** Solo en la demo: los 4 últimos del documento de ejemplo. */
+  demoHint?: string | null;
+};

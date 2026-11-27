@@ -1,0 +1,209 @@
+// Página pública de firma (fase 7, firma simple; firma-backend.md): la abre la persona con el enlace que le llega por
+// WhatsApp (/firmar/<token>), sin login y fuera del ERP. Pensada para el móvil: grande, legible y sin datos de más.
+//   1. Confirmar los 4 últimos caracteres del DNI/NIE (con los intentos que queden).
+//   2. Ver el documento, su resumen y aceptar el texto de aceptación.
+//   3. Firmar o rechazar con motivo.
+//   4. Confirmación, con la copia firmada si la API la da.
+import { useEffect, useState, type ReactNode } from 'react';
+import { AlertTriangle, CheckCircle2, Clock, FileText, Lock, ShieldCheck, XCircle } from 'lucide-react';
+import { ApiError, repos, type PublicSignature } from '../data';
+import { DEMO } from '../modo';
+import { fecha } from '../ui/formato';
+
+const PEDIR_OTRO = 'Pide un enlace nuevo a tu ETT.';
+const mensaje = (e: unknown) => (e instanceof ApiError ? e.message : 'No se ha podido conectar. Inténtalo de nuevo en un momento.');
+/** Errores del enlace (firma-backend.md): la página los enseña como estados, no como fallos. */
+const ESTADO_ERROR: Record<string, 'no_valido' | 'caducado' | 'bloqueado'> = { enlace_no_valido: 'no_valido', enlace_caducado: 'caducado', enlace_bloqueado: 'bloqueado' };
+
+function Marco({ children, ett }: { children: ReactNode; ett?: string }) {
+  return (
+    <div className="min-h-screen bg-slate-50 text-slate-900">
+      <header className="bg-white border-b border-slate-200">
+        <div className="max-w-lg mx-auto px-5 py-4 flex items-center gap-2">
+          <ShieldCheck className="w-6 h-6 text-indigo-600 shrink-0" />
+          <span className="text-base font-semibold">{ett || 'Firma de documentos'}</span>
+        </div>
+      </header>
+      <main className="max-w-lg mx-auto px-5 py-6 space-y-5 text-base leading-relaxed">{children}</main>
+    </div>
+  );
+}
+function Aviso({ icono: Icono, tono, titulo, children }: { icono: typeof Lock; tono: 'ok' | 'error' | 'info'; titulo: string; children?: ReactNode }) {
+  const color = { ok: 'text-emerald-600', error: 'text-rose-600', info: 'text-slate-500' }[tono];
+  return (
+    <div className="bg-white rounded-2xl border border-slate-200 p-6 text-center space-y-3">
+      <Icono className={`w-12 h-12 mx-auto ${color}`} />
+      <h1 className="text-xl font-semibold">{titulo}</h1>
+      {children && <div className="text-slate-600">{children}</div>}
+    </div>
+  );
+}
+const Boton = ({ children, variante = 'primario', type = 'button', ...rest }: React.ButtonHTMLAttributes<HTMLButtonElement> & { variante?: 'primario' | 'secundario' | 'peligro' }) => (
+  <button
+    type={type}
+    {...rest}
+    className={`w-full rounded-xl px-5 py-4 text-lg font-semibold disabled:opacity-50 ${{
+      primario: 'bg-indigo-600 text-white active:bg-indigo-700',
+      secundario: 'bg-white text-slate-800 border border-slate-300 active:bg-slate-100',
+      peligro: 'bg-white text-rose-700 border border-rose-300 active:bg-rose-50',
+    }[variante]}`}
+  >
+    {children}
+  </button>
+);
+const Fallo = ({ texto }: { texto: string | null }) => (texto ? <p className="flex items-start gap-2 text-rose-700"><AlertTriangle className="w-5 h-5 mt-0.5 shrink-0" />{texto}</p> : null);
+
+export default function FirmaPublica({ token }: { token: string }) {
+  const [s, setS] = useState<PublicSignature | null>(null);
+  const [estadoEnlace, setEstadoEnlace] = useState<'no_valido' | 'caducado' | 'bloqueado' | 'error' | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [cargando, setCargando] = useState(true);
+  const [ultimos, setUltimos] = useState('');
+  const [doc, setDoc] = useState<{ url: string; sha256: string } | null>(null);
+  const [leido, setLeido] = useState(false);
+  const [rechazando, setRechazando] = useState(false);
+  const [motivo, setMotivo] = useState('');
+  const [enviando, setEnviando] = useState(false);
+  const [resultado, setResultado] = useState<'firmado' | 'rechazado' | null>(null);
+  const [copia, setCopia] = useState<string | null>(null);
+
+  const cargar = () =>
+    repos.publicSignatures.get(token).then(
+      (x) => { setS(x); setEstadoEnlace(null); },
+      (e) => { setEstadoEnlace(e instanceof ApiError ? (ESTADO_ERROR[e.code] ?? 'error') : 'error'); setError(mensaje(e)); },
+    );
+  useEffect(() => {
+    document.title = 'Firma de documentos';
+    cargar().finally(() => setCargando(false));
+  }, [token]);
+  // Ya identificada: el documento (URL firmada de 5 minutos) y su huella
+  useEffect(() => {
+    if (!s || s.signerStatus !== 'pending' || (s.requiresVerification && !s.verified)) return;
+    repos.publicSignatures.document(token).then((d) => setDoc({ url: d.url, sha256: d.sha256 }), () => setDoc({ url: '', sha256: s.documentSha256 }));
+  }, [s?.verified, s?.signerStatus]);
+
+  const enviar = async (f: () => Promise<unknown>) => {
+    setEnviando(true);
+    setError(null);
+    try {
+      await f();
+    } catch (e) {
+      if (e instanceof ApiError && ESTADO_ERROR[e.code]) setEstadoEnlace(ESTADO_ERROR[e.code]);
+      setError(mensaje(e));
+    } finally {
+      setEnviando(false);
+    }
+  };
+  const verificar = () => enviar(async () => { await repos.publicSignatures.verify(token, ultimos); await cargar(); });
+  const firmar = () => enviar(async () => {
+    const x = await repos.publicSignatures.sign(token, { acceptedText: s!.acceptanceText, documentSha256: doc?.sha256 || s!.documentSha256 });
+    setS(x);
+    setResultado('firmado');
+    // La copia firmada, si la API la da con el mismo enlace
+    repos.publicSignatures.document(token).then((d) => d.url && setCopia(d.url), () => {});
+  });
+  const rechazar = () => enviar(async () => { await repos.publicSignatures.reject(token, motivo); setResultado('rechazado'); });
+
+  if (cargando) return <Marco><p className="text-center text-slate-500 py-10">Cargando…</p></Marco>;
+  const ett = s?.ettName;
+
+  if (resultado === 'firmado') {
+    return (
+      <Marco ett={ett}>
+        <Aviso icono={CheckCircle2} tono="ok" titulo="Documento firmado">Gracias, {s?.signerName.split(' ')[0]}. Tu ETT ya tiene tu firma.</Aviso>
+        {copia
+          ? <a href={copia} target="_blank" rel="noopener" className="block text-center rounded-xl bg-indigo-600 text-white px-5 py-4 text-lg font-semibold">Descargar mi copia firmada</a>
+          : <p className="text-center text-slate-500">{DEMO ? 'En la demo no hay archivo: en real aquí se descarga la copia firmada.' : 'Si necesitas una copia, pídesela a tu ETT.'}</p>}
+      </Marco>
+    );
+  }
+  if (resultado === 'rechazado') return <Marco ett={ett}><Aviso icono={XCircle} tono="info" titulo="Has rechazado el documento">Tu ETT ya lo sabe y se pondrá en contacto contigo.</Aviso></Marco>;
+  if (estadoEnlace === 'caducado') return <Marco ett={ett}><Aviso icono={Clock} tono="info" titulo="El enlace ha caducado">{PEDIR_OTRO}</Aviso></Marco>;
+  if (estadoEnlace === 'bloqueado') return <Marco ett={ett}><Aviso icono={Lock} tono="error" titulo="Enlace bloqueado">Se han agotado los intentos para confirmar tu documento. {PEDIR_OTRO}</Aviso></Marco>;
+  if (estadoEnlace === 'no_valido') return <Marco ett={ett}><Aviso icono={XCircle} tono="info" titulo="Este enlace ya no sirve">Ya se ha usado o hay uno más nuevo. {PEDIR_OTRO}</Aviso></Marco>;
+  if (!s) return <Marco><Aviso icono={XCircle} tono="error" titulo="No se ha podido abrir">{error}</Aviso></Marco>;
+  if (s.status === 'expired' || s.status === 'cancelled') return <Marco ett={ett}><Aviso icono={Clock} tono="info" titulo="Este documento ya no se puede firmar">{PEDIR_OTRO}</Aviso></Marco>;
+  if (s.signerStatus === 'signed') return <Marco ett={ett}><Aviso icono={CheckCircle2} tono="ok" titulo="Ya lo has firmado">Si necesitas una copia, pídesela a tu ETT.</Aviso></Marco>;
+  if (s.signerStatus === 'rejected' || s.status === 'rejected') return <Marco ett={ett}><Aviso icono={XCircle} tono="info" titulo="Documento rechazado">Tu ETT ya lo sabe y se pondrá en contacto contigo.</Aviso></Marco>;
+
+  // Paso 1: confirmar los 4 últimos caracteres del DNI/NIE
+  if (s.requiresVerification && !s.verified) {
+    return (
+      <Marco ett={ett}>
+        <div className="space-y-2">
+          <p className="text-sm font-medium text-indigo-700">Paso 1 de 3</p>
+          <h1 className="text-2xl font-semibold">Hola, {s.signerName.split(' ')[0]}: tienes un documento para firmar</h1>
+          <p className="text-slate-600">Para comprobar que eres tú, escribe los <strong>4 últimos caracteres de tu DNI o NIE</strong> (números y letra).</p>
+        </div>
+        <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); verificar(); }}>
+          <input
+            value={ultimos}
+            onChange={(e) => setUltimos(e.target.value.toUpperCase().replace(/[^0-9A-Z]/g, '').slice(0, 4))}
+            autoComplete="off"
+            autoFocus
+            aria-label="4 últimos caracteres del DNI o NIE"
+            placeholder="····"
+            className="w-full text-center tracking-[0.5em] text-3xl font-semibold rounded-xl border border-slate-300 bg-white px-4 py-4 focus:outline-none focus:ring-4 focus:ring-indigo-200"
+          />
+          <Fallo texto={error} />
+          {!error && <p className="text-sm text-slate-500">Te {s.attemptsLeft === 1 ? 'queda 1 intento' : `quedan ${s.attemptsLeft} intentos`}.</p>}
+          {DEMO && s.demoHint && <p className="text-sm rounded-lg bg-amber-50 border border-amber-200 px-3 py-2 text-amber-800">Demo: en este ejemplo son <strong>{s.demoHint}</strong>.</p>}
+          <Boton type="submit" disabled={ultimos.length !== 4 || enviando}>{enviando ? 'Comprobando…' : 'Continuar'}</Boton>
+        </form>
+      </Marco>
+    );
+  }
+
+  // Pasos 2 y 3: ver el documento, aceptar y firmar o rechazar
+  const r = s.summary;
+  return (
+    <Marco ett={ett}>
+      <div className="space-y-1">
+        <p className="text-sm font-medium text-indigo-700">Paso 2 de 3</p>
+        <h1 className="text-2xl font-semibold">{s.title}</h1>
+      </div>
+      {r && (
+        <dl className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3">
+          {r.clientName && <div><dt className="text-sm text-slate-500">{s.signerRole === 'worker' ? 'Empresa donde trabajarás' : 'Empresa'}</dt><dd className="font-medium">{r.clientName}</dd></div>}
+          {r.positionName && <div><dt className="text-sm text-slate-500">Puesto</dt><dd className="font-medium">{r.positionName}</dd></div>}
+          {(r.startDate || r.endDate) && <div><dt className="text-sm text-slate-500">Fechas</dt><dd className="font-medium">{r.startDate ? `Del ${fecha(r.startDate)}` : ''}{r.endDate ? ` al ${fecha(r.endDate)}` : ''}</dd></div>}
+          <div><dt className="text-sm text-slate-500">{s.signerRole === 'worker' ? 'Te contrata' : 'ETT'}</dt><dd className="font-medium">{s.ettName}</dd></div>
+        </dl>
+      )}
+      {doc?.url ? (
+        <div className="space-y-2">
+          <iframe src={doc.url} title="Documento" className="w-full h-[60vh] rounded-xl border border-slate-200 bg-white" />
+          <a href={doc.url} target="_blank" rel="noopener" className="flex items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-5 py-3 font-medium"><FileText className="w-5 h-5" />Abrir o descargar el documento</a>
+        </div>
+      ) : (
+        <p className="rounded-xl border border-dashed border-slate-300 bg-white p-4 text-slate-500 text-sm">{!doc ? 'Cargando el documento…' : DEMO ? 'En la demo no hay PDF: en real aquí se ve el documento completo.' : 'El documento no se puede ver ahora mismo. Vuelve a abrir el enlace en un momento.'}</p>
+      )}
+
+      {!s.canSign ? (
+        <Aviso icono={Clock} tono="info" titulo="Aún no puedes firmar">{s.waitingFor ? `Antes tiene que firmar ${s.waitingFor}. Te avisarán.` : 'Este documento no está pendiente de tu firma.'}</Aviso>
+      ) : !rechazando ? (
+        <div className="space-y-4">
+          <p className="text-sm font-medium text-indigo-700">Paso 3 de 3</p>
+          <label className="flex items-start gap-3 rounded-xl bg-white border border-slate-200 p-4">
+            <input type="checkbox" checked={leido} onChange={(e) => setLeido(e.target.checked)} className="mt-1 w-6 h-6 shrink-0 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500" />
+            <span>{s.acceptanceText}</span>
+          </label>
+          <Fallo texto={error} />
+          <Boton disabled={!leido || enviando || !doc} onClick={firmar}>{enviando ? 'Firmando…' : 'Firmar'}</Boton>
+          <Boton variante="secundario" disabled={enviando} onClick={() => setRechazando(true)}>No quiero firmarlo</Boton>
+          <p className="text-xs text-slate-500">Al firmar se guardan la fecha y la hora, los datos de tu conexión y la huella del documento, como prueba de la firma.</p>
+        </div>
+      ) : (
+        <div className="space-y-4">
+          <label className="block space-y-2">
+            <span className="font-medium">¿Por qué no lo firmas?</span>
+            <textarea value={motivo} onChange={(e) => setMotivo(e.target.value)} rows={4} className="w-full rounded-xl border border-slate-300 bg-white p-3 text-base focus:outline-none focus:ring-4 focus:ring-indigo-200" placeholder="Por ejemplo: la fecha de inicio no es la que me dijeron" />
+          </label>
+          <Fallo texto={error} />
+          <Boton variante="peligro" disabled={!motivo.trim() || enviando} onClick={rechazar}>{enviando ? 'Enviando…' : 'Rechazar el documento'}</Boton>
+          <Boton variante="secundario" disabled={enviando} onClick={() => setRechazando(false)}>Volver</Boton>
+        </div>
+      )}
+    </Marco>
+  );
+}

@@ -218,6 +218,12 @@ function documentoDeRiesgos(r: Registro) {
   const d = documentosDeEntidad('request', r.id).filter((x) => codigoTipoDocumento(x.typeId) === 'request_risk_assessment').pop();
   return d ? { documentId: d.id, name: d.name } : null;
 }
+/** Firma completada del CPD (memoriaFirmas.ts): queda registrado como firmado por la empresa usuaria. */
+export async function cpdFirmadoDemo(requestId: string, fecha: string, documentId: string, documentName: string) {
+  const r = await registro(requestId);
+  r.cpdFirmado = { signedAt: fecha, documentId, documentName, recordedByName: 'Firma en la app', recordedAt: ahora() };
+  log('request', r.id, null, 'update', `CPD firmado en la app el ${fecha}`);
+}
 /** Lo que el expediente necesita de la petición (memoriaExpedientes.ts). */
 export async function legalDePeticion(requestId: string) {
   const r = await registro(requestId);

@@ -4,6 +4,10 @@ import Login, { leerInvitacion } from './Login';
 import { supabase, useAuth } from './auth/session';
 import { DEMO } from './modo';
 import { SesionProvider } from './sesion';
+import FirmaPublica from './firma/FirmaPublica';
+
+/** Enlace de firma: /firmar/<token> (el de la API) o #/firmar/<token>. */
+const tokenDeFirma = () => window.location.pathname.match(/^\/firmar\/([^/?#]+)/)?.[1] ?? window.location.hash.match(/^#\/firmar\/([^/?#]+)/)?.[1] ?? null;
 
 const NO_TENANT = 'Tu usuario no tiene acceso a ninguna ETT. Pide a tu administrador que te dé de alta.';
 
@@ -11,6 +15,16 @@ const NO_TENANT = 'Tu usuario no tiene acceso a ninguna ETT. Pide a tu administr
 const DEMO_USER: CurrentUser = { name: 'Usuario Demo', email: 'demo@example.com', role: 'admin' };
 
 export default function Root() {
+  const [firma, setFirma] = useState(tokenDeFirma);
+  useEffect(() => {
+    const alCambiar = () => setFirma(tokenDeFirma());
+    window.addEventListener('hashchange', alCambiar);
+    return () => window.removeEventListener('hashchange', alCambiar);
+  }, []);
+  return firma ? <FirmaPublica key={firma} token={decodeURIComponent(firma)} /> : <RootApp />;
+}
+
+function RootApp() {
   // Enlace de invitación (Mi ETT → Invitar usuario): primero, elegir la contraseña; después, la aplicación.
   const [invitacion, setInvitacion] = useState(leerInvitacion);
   if (invitacion) {
