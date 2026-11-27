@@ -133,6 +133,19 @@ let acceptance: string;
 let docSha: string;
 
 describe('contrato: trabajador con enlace y ETT con sesión, en orden', () => {
+  it('un PDF que no se puede leer no se envía a firmar (422)', async () => {
+    const up = await call('POST', '/v1/documents/uploads', {
+      token: admin, body: { entityType: 'hiring_file', entityId: fileId, fileName: 'roto.pdf', mimeType: 'application/pdf', sizeBytes: 20 } });
+    await fetch(up.body.uploadUrl, { method: 'PUT', headers: { 'Content-Type': 'application/pdf' }, body: '%PDF-1.4 no es un PDF' });
+    const [type] = await adminSql<{ id: string }[]>`select id from public.catalog_items where tenant_id = ${T.A} and code = 'hiring_contract'`;
+    const doc = await call('POST', '/v1/documents', {
+      token: admin, body: { entityType: 'hiring_file', entityId: fileId, storagePath: up.body.storagePath, typeId: type!.id, name: 'roto.pdf', status: 'pending' } });
+    const res = await call('POST', '/v1/signature-requests', {
+      token: admin, body: { documentId: doc.body.id, kind: 'employment_contract', signers: [{ role: 'worker' }] } });
+    expect(res.status).toBe(422);
+    expect(res.body.error.message).toContain('PDF');
+  });
+
   it('crea la solicitud con la huella del PDF; sin signatures.manage, no', async () => {
     const doc = await upload('hiring_file', fileId, 'hiring_contract', 'Contrato ficticio sin firmar.pdf');
     const body = { documentId: doc.id, kind: 'employment_contract', employmentContractId: contractId, ordered: true, signers: [{ role: 'worker' }, { role: 'ett' }] };
