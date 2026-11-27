@@ -100,7 +100,7 @@ export default function FirmaPublica({ token }: { token: string }) {
     setS(x);
     setResultado('firmado');
     // La copia firmada, si la API la da con el mismo enlace
-    repos.publicSignatures.document(token).then((d) => d.url && setCopia(d.url), () => {});
+    repos.publicSignatures.document(token).then((d) => d.signed && d.url && setCopia(d.url), () => {});
   });
   const rechazar = () => enviar(async () => { await repos.publicSignatures.reject(token, motivo); setResultado('rechazado'); });
 
@@ -113,17 +113,38 @@ export default function FirmaPublica({ token }: { token: string }) {
         <Aviso icono={CheckCircle2} tono="ok" titulo="Documento firmado">Gracias, {s?.signerName.split(' ')[0]}. Tu ETT ya tiene tu firma.</Aviso>
         {copia
           ? <a href={copia} target="_blank" rel="noopener" className="block text-center rounded-xl bg-indigo-600 text-white px-5 py-4 text-lg font-semibold">Descargar mi copia firmada</a>
-          : <p className="text-center text-slate-500">{DEMO ? 'En la demo no hay archivo: en real aquí se descarga la copia firmada.' : 'Si necesitas una copia, pídesela a tu ETT.'}</p>}
+          : <p className="text-center text-slate-500">{DEMO ? 'En la demo no hay archivo: en real aquí se descarga la copia firmada.' : 'Cuando firmen todos, podrás descargar tu copia con este mismo enlace.'}</p>}
       </Marco>
     );
   }
   if (resultado === 'rechazado') return <Marco ett={ett}><Aviso icono={XCircle} tono="info" titulo="Has rechazado el documento">Tu ETT ya lo sabe y se pondrá en contacto contigo.</Aviso></Marco>;
   if (estadoEnlace === 'caducado') return <Marco ett={ett}><Aviso icono={Clock} tono="info" titulo="El enlace ha caducado">{PEDIR_OTRO}</Aviso></Marco>;
   if (estadoEnlace === 'bloqueado') return <Marco ett={ett}><Aviso icono={Lock} tono="error" titulo="Enlace bloqueado">Se han agotado los intentos para confirmar tu documento. {PEDIR_OTRO}</Aviso></Marco>;
-  if (estadoEnlace === 'no_valido') return <Marco ett={ett}><Aviso icono={XCircle} tono="info" titulo="Este enlace ya no sirve">Ya se ha usado o hay uno más nuevo. {PEDIR_OTRO}</Aviso></Marco>;
+  if (estadoEnlace === 'no_valido') return <Marco ett={ett}><Aviso icono={XCircle} tono="info" titulo="Este enlace ya no sirve">Ha caducado, se han agotado los intentos o hay uno más nuevo. {PEDIR_OTRO}</Aviso></Marco>;
   if (!s) return <Marco><Aviso icono={XCircle} tono="error" titulo="No se ha podido abrir">{error}</Aviso></Marco>;
   if (s.status === 'expired' || s.status === 'cancelled') return <Marco ett={ett}><Aviso icono={Clock} tono="info" titulo="Este documento ya no se puede firmar">{PEDIR_OTRO}</Aviso></Marco>;
-  if (s.signerStatus === 'signed') return <Marco ett={ett}><Aviso icono={CheckCircle2} tono="ok" titulo="Ya lo has firmado">Si necesitas una copia, pídesela a tu ETT.</Aviso></Marco>;
+  if (s.signerStatus === 'signed') {
+    return (
+      <Marco ett={ett}>
+        <Aviso icono={CheckCircle2} tono="ok" titulo="Ya lo has firmado">{s.signedDocumentAvailable ? 'Ya han firmado todos: puedes descargar tu copia.' : 'Cuando firmen todos, podrás descargar aquí tu copia.'}</Aviso>
+        {s.signedDocumentAvailable && (
+          <Boton
+            onClick={() => {
+              // La ventana se abre al pulsar (si no, el navegador la bloquea) y se le pone la dirección al tenerla
+              const ventana = window.open('about:blank', '_blank');
+              repos.publicSignatures.document(token).then(
+                (d) => { if (d.url && ventana) ventana.location.href = d.url; else { ventana?.close(); setError(DEMO ? 'En la demo no hay archivo.' : 'No se ha podido descargar.'); } },
+                (e) => { ventana?.close(); setError(mensaje(e)); },
+              );
+            }}
+          >
+            Descargar mi copia firmada
+          </Boton>
+        )}
+        <Fallo texto={error} />
+      </Marco>
+    );
+  }
   if (s.signerStatus === 'rejected' || s.status === 'rejected') return <Marco ett={ett}><Aviso icono={XCircle} tono="info" titulo="Documento rechazado">Tu ETT ya lo sabe y se pondrá en contacto contigo.</Aviso></Marco>;
 
   // Paso 1: confirmar los 4 últimos caracteres del DNI/NIE

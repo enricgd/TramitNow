@@ -133,10 +133,25 @@ async function crearEstado() {
 }
 const datos = () => (estado ??= crearEstado());
 
+/** Firmas en la app pendientes (las pone memoriaFirmas.ts al crear sus repositorios, sin importarse en círculo). */
+type FirmaPendiente = { kind: string; requestId: string; employmentContractId: string | null; signed: number; total: number };
+let firmasPendientes: () => Promise<FirmaPendiente[]> = async () => [];
+export const conFirmasDemo = (f: typeof firmasPendientes) => { firmasPendientes = f; };
+
 /** Para la firma de ejemplo (memoriaFirmas.ts): los expedientes con su petición, persona y contratos. */
 export async function expedientesDemo() {
   const e = await datos();
   return e.expedientes.map((r) => ({ id: r.id, requestCode: r.requestCode, requestId: e.peticiones.get(r.requestCode)?.id ?? '', nombre: r.nombre, contratos: r.contracts }));
+}
+/** Para una firma de ejemplo pendiente: el contrato sin firmar del expediente (si no hay, se registra uno). */
+export async function contratoSinFirmarDemo(hiringFileId: string) {
+  const r = (await datos()).expedientes.find((x) => x.id === hiringFileId);
+  if (!r) return null;
+  const libre = r.contracts.find((c) => c.status === 'active' && !c.signedAt);
+  if (libre) return libre.id;
+  const c = contrato(r.startDate ?? hoy(), false, false);
+  r.contracts.push(c);
+  return c.id;
 }
 /** Firma completada: el contrato queda firmado con la copia firmada. */
 export async function contratoFirmadoDemo(hiringFileId: string, contractId: string, fecha: string, documentId: string) {
@@ -153,6 +168,8 @@ async function vista(r: Registro, peticiones: Map<string, ServiceRequest>): Prom
   const legal = p ? await legalDePeticion(p.id) : null;
   const persona = contactoDemo(r.nombre) as { dni?: string; telefono?: string; email?: string } | null;
   const { idDocumentNumber, pendingValidation, ...documentation } = r.documentation;
+  const firmas = await firmasPendientes();
+  const firmaDe = (x: FirmaPendiente | undefined) => (x ? { signed: x.signed, total: x.total } : null);
   const sinArt8 = { clientIsEtt: false, hazardousWork: false, hazardousException: null, declarations: { strike: null, downsizedPositions: null }, history: [], issues: [] };
   const st = fileStatus({
     today: hoy(), status: 'open', startDate: r.startDate,
@@ -161,8 +178,11 @@ async function vista(r: Registro, peticiones: Map<string, ServiceRequest>): Prom
       expiring: documentation.documents.filter((d) => d.expiresOn && d.typeCode !== 'candidate_id_document').map((d) => ({ name: d.typeName, expiresOn: d.expiresOn! })),
       pendingValidation,
     },
-    cpd: { preCpdStatus: legal?.preCpdStatus ?? 'pending', signedAt: legal?.signedAt ?? null, art8: legal?.entrada ?? { clientIsEtt: false, hazardousWork: false, hazardousException: false, strike: null, downsizedPositions: null } },
-    contracts: r.contracts,
+    cpd: {
+      preCpdStatus: legal?.preCpdStatus ?? 'pending', signedAt: legal?.signedAt ?? null, art8: legal?.entrada ?? { clientIsEtt: false, hazardousWork: false, hazardousException: false, strike: null, downsizedPositions: null },
+      signature: firmaDe(firmas.find((x) => x.kind === 'cpd' && x.requestId === p?.id)),
+    },
+    contracts: r.contracts.map((c) => ({ ...c, signature: firmaDe(firmas.find((x) => x.employmentContractId === c.id)) })),
     prl: { trainingDate: r.prl.trainingDate, trainingDocument: !!r.prl.trainingDocumentId, healthResult: r.prl.healthSurveillanceResult, ppeDeliveredAt: r.prl.ppeDeliveredAt },
     ss: { date: r.ss.date, document: !!r.ss.documentId },
     settings: AJUSTES,

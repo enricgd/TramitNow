@@ -3,7 +3,7 @@
 import type { Repositories } from './repositorios';
 import { ApiError, type PublicSignature, type SignatureEvidence, type SignatureRequest, type SignatureSigner } from './tipos';
 import { delay, newId, page } from './memoriaBase';
-import { contratoFirmadoDemo, expedientesDemo } from './memoriaExpedientes';
+import { conFirmasDemo, contratoFirmadoDemo, contratoSinFirmarDemo, expedientesDemo } from './memoriaExpedientes';
 import { cpdFirmadoDemo, memoryRequestRepositories } from './memoriaPeticiones';
 import { documentoDemo } from './memoriaEmpresas';
 import { contactoDemo } from '../views/personasDemo';
@@ -57,13 +57,15 @@ async function crear(): Promise<Registro[]> {
     const s = (await peticiones.list({ q: code, limit: 5 })).data.find((x) => x.code === code);
     return s ? peticiones.get(s.id) : null;
   };
-  const contrato = async (nombre: string, preparar: (r: Registro, persona: Firmante, ett: Firmante) => void): Promise<Registro> => {
+  const contrato = async (nombre: string, preparar: (r: Registro, persona: Firmante, ett: Firmante) => void, firmado = false): Promise<Registro> => {
     const e = exps.find((x) => x.nombre === nombre)!;
+    // La firma es de un contrato registrado en el expediente: el firmado que ya tiene o uno sin firmar
+    const contratoId = firmado ? e.contratos.find((c) => c.signedAt)?.id ?? null : await contratoSinFirmarDemo(e.id);
     const p = await pet(e.requestCode);
     const c = contactoDemo(nombre) as { dni?: string; telefono?: string } | null;
     const titulo = `Contrato de trabajo · ${e.requestCode}`;
     const r: Registro = {
-      id: newId(), requestId: e.requestId, requestCode: e.requestCode, hiringFileId: e.id, employmentContractId: e.contratos[0]?.id ?? null, kind: 'employment_contract',
+      id: newId(), requestId: e.requestId, requestCode: e.requestCode, hiringFileId: e.id, employmentContractId: contratoId, kind: 'employment_contract',
       title: titulo, documentId: `demo-contrato-${newId()}`, documentName: `Contrato_${e.requestCode}.pdf`, documentSha256: huella(), acceptanceText: aceptacion(titulo),
       ordered: true, provider: 'simple', status: 'pending', expiresAt: enDias(28), createdAt: enDias(-2), createdByName: 'Ane Uriarte', completedAt: null,
       signedDocumentId: null, signedDocumentSha256: null, cancelledAt: null, cancelReason: null, evidence: [],
@@ -91,12 +93,12 @@ async function crear(): Promise<Registro[]> {
     await contrato('Jon Ander Etxebarria Bilbao', (r, p, e) => {
       conEnlace(r, p, `t-${newId()}`, 7, enDias(-3)); enviado(r, p, 'whatsapp', enDias(-10)); ev(r, 'viewed', enDias(-9), p); ev(r, 'verified', enDias(-9), p, { identificationMethod: 'id_last4' });
       firma(r, p, enDias(-9)); firma(r, e, enDias(-8)); completar(r, enDias(-8)); ev(r, 'completed', enDias(-8), null);
-    }),
+    }, true),
     // Anulada
-    await contrato('Hugo Martín Vera', (r) => { Object.assign(r, { status: 'cancelled', cancelledAt: enDias(-1), cancelReason: 'Cambia la fecha de inicio: se envía otra' }); ev(r, 'cancelled', enDias(-1), null); }),
+    await contrato('Hugo Martín Vera', (r) => { Object.assign(r, { status: 'cancelled', cancelledAt: enDias(-1), cancelReason: 'Cambia la fecha de inicio: se envía otra' }); ev(r, 'cancelled', enDias(-1), null); }, true),
     // Enlaces de ejemplo para los estados de la página pública
-    await contrato('Noa Serra Pons', (r, p) => { conEnlace(r, p, 'demo-caducado', -1); }),
-    await contrato('Iván Molina Prat', (r, p) => { conEnlace(r, p, 'demo-bloqueado'); Object.assign(p, { failedAttempts: INTENTOS, linkActive: false }); ev(r, 'verification_locked', enDias(-1), p); }),
+    await contrato('Noa Serra Pons', (r, p) => { conEnlace(r, p, 'demo-caducado', -1); }, true),
+    await contrato('Iván Molina Prat', (r, p) => { conEnlace(r, p, 'demo-bloqueado'); Object.assign(p, { failedAttempts: INTENTOS, linkActive: false }); ev(r, 'verification_locked', enDias(-1), p); }, true),
   ];
   // CPD de PET-2026-0050: firmado por la ETT, pendiente del cliente (con enlace, hasta que tenga cuenta)
   const p50 = await pet('PET-2026-0050');
@@ -149,10 +151,15 @@ function publica(r: Registro, s: Firmante): PublicSignature {
     verified: s.verified, attemptsLeft: INTENTOS - s.failedAttempts, expiresAt: s.linkExpiresAt, canSign: r.status === 'pending' && s.status === 'pending' && !antes,
     waitingFor: antes ? antes.name : null, acceptanceText: r.acceptanceText, documentSha256: r.documentSha256, summary: s.verified ? r.resumen : null,
     demoHint: s.dni && !s.verified ? s.dni.slice(-4) : null,
+    used: s.status !== 'pending', signedDocumentAvailable: r.status === 'signed',
   };
 }
 
 export function memorySignatureRepositories(): Pick<Repositories, 'signatures' | 'publicSignatures'> {
+  // Los expedientes de ejemplo cuentan las firmas pendientes («Contrato enviado a firmar: 1 de 2 firmas»), como la API
+  conFirmasDemo(async () => (estado ? await estado : []).filter((r) => r.status === 'pending').map((r) => ({
+    kind: r.kind, requestId: r.requestId, employmentContractId: r.employmentContractId, signed: r.signers.filter((s) => s.status === 'signed').length, total: r.signers.length,
+  })));
   const buscar = async (id: string) => {
     const r = (await datos()).find((x) => x.id === id);
     if (!r) throw new ApiError(404, 'no_encontrado', 'La solicitud de firma no existe');

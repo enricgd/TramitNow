@@ -209,6 +209,16 @@ página y entra sin red.
 - Peticiones: declaraciones del art. 8, excepción de peligroso y los bloqueos explicados (`EXPLICACION_BLOQUEO` en
   `peticiones/mapeo.ts`). Empresas: «Esta empresa es una ETT» (`isEtt`).
 
+#### Firma simple en la app (fase 7)
+
+- Contrato del backend: `firma-backend.md` (`/v1/signature-requests`, `/v1/signature-signers/{id}/link|sent|sign` y las
+  públicas `/v1/public/signatures/{token}`). Repositorios `signatures` y `publicSignatures`.
+- Página pública `src/firma/FirmaPublica.tsx` en `/firmar/<token>` (o `#/firmar/<token>`): `Root.tsx` la pinta antes
+  del login, sin ERP. En la demo, `/firmar/demo` y los demás tokens de `memoriaFirmas.ts`.
+- En Contratos y altas (`useLaboral.ts`): pedir la firma (PDF del expediente o de la petición), WhatsApp con el
+  `whatsappUrl` de la API (la ventana se abre al pulsar para que no la bloquee el navegador), copiar enlace, firmar
+  como ETT (`acceptedText` + huella), evidencias y anular; bandeja «Pendientes de tu firma» (`awaitingRole=ett`).
+
 #### Candidatos en la web
 
 - `src/views/candidatos/useCandidatos.ts` y `mapeo.ts`, con el contrato de la fase 6 (`/v1/candidates`,

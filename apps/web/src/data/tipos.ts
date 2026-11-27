@@ -1577,6 +1577,10 @@ export type PublicSignature = {
   waitingFor: string | null;
   acceptanceText: string;
   documentSha256: string;
+  /** Ya firmó o rechazó con este enlace (sirve para verlo y descargar hasta que caduca). */
+  used?: boolean;
+  /** La copia firmada se puede descargar (han firmado todos). */
+  signedDocumentAvailable?: boolean;
   /** Resumen para el paso 2 (pedido al backend; si no viene, solo el título). */
   summary?: { clientName: string | null; positionName: string | null; startDate: string | null; endDate: string | null } | null;
   /** Solo en la demo: los 4 últimos del documento de ejemplo. */

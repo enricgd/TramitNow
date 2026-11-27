@@ -425,7 +425,7 @@ export interface Repositories {
     get(token: string): Promise<PublicSignature>;
     verify(token: string, code: string): Promise<{ verified: boolean; attemptsLeft: number }>;
     /** Tras verificar: URL firmada de 5 minutos. */
-    document(token: string): Promise<{ url: string; sha256: string; expiresIn: number }>;
+    document(token: string): Promise<{ url: string; sha256: string; expiresIn: number; signed?: boolean }>;
     sign(token: string, data: { acceptedText: string; documentSha256: string }): Promise<PublicSignature>;
     reject(token: string, reason: string): Promise<PublicSignature | void>;
   };
