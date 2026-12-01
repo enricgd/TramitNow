@@ -44,6 +44,8 @@ sencilla. **Pedimos al diseñador que lo revise y lo ajuste.**
   - botones «Enviar por WhatsApp» (abre WhatsApp con el mensaje), «Copiar enlace», «Firmar como ETT», «Ver
     evidencias» (la lista de lo ocurrido con fecha, IP y método) y «Anular la solicitud»;
   - «Pedir la firma del contrato/CPD en la app» abre una ventana para elegir o subir el PDF.
+- **Firmar como ETT** (desde el expediente o la bandeja) abre antes una ventana: el documento con «Ver el documento»,
+  quién ha firmado ya y el texto de aceptación exacto con su casilla; «Firmar» no se activa hasta marcarla.
 - **Pendientes de tu firma**: tarjeta encima de la lista con lo que le toca firmar a la ETT, con «Ver», «Expediente» y
   «Firmar».
 

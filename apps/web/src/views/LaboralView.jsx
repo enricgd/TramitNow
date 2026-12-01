@@ -134,6 +134,21 @@ export default function LaboralView() {
     const [toast, setToast] = useState(null);
     const [firmas, setFirmas] = useState(null); // { contrato: [], cpd: [] } del expediente abierto
     const [evidencias, setEvidencias] = useState({}); // por solicitud: las evidencias abiertas
+    // Firma de la ETT: antes, ver el documento y aceptar el texto exacto (como en la página pública)
+    const [firmaEtt, setFirmaEtt] = useState(null); // { r, e, acepto }
+    const confirmarFirmaEtt = async () => {
+        const { r, e } = firmaEtt;
+        setGuardando(true);
+        try {
+            if (e) await conFirmas(e, () => lab.firmarComoEtt(r), 'Firmado en nombre de la ETT').then(ok => { if (!ok) throw null; });
+            else { await lab.firmarComoEtt(r); showToast('Firmado en nombre de la ETT'); }
+            setFirmaEtt(null);
+        } catch (err) {
+            if (err) showToast(mensajeError(err), 'error');
+        } finally {
+            setGuardando(false);
+        }
+    };
     // Pedir la firma en la app: elegir el PDF (uno que ya esté o subirlo) y crear la solicitud
     const abrirPedirFirma = async (e, kind, contrato = null) => {
         setAccion({ tipo: 'pedirFirma', e, kind, contrato, datos: { documentId: '', documentos: null }, archivos: {} });
@@ -374,7 +389,7 @@ export default function LaboralView() {
                                             <div className="flex flex-wrap gap-1">
                                                 <Button size="sm" variant="ghost" icon={FileText} onClick={() => verDocumento(r.documentId)}>Ver</Button>
                                                 {exp && <Button size="sm" variant="ghost" onClick={() => abrirExpediente(exp)}>Expediente</Button>}
-                                                <Button size="sm" variant="primary" icon={PenLine} onClick={async () => { try { await lab.firmarComoEtt(r); showToast('Firmado como ETT'); } catch (err) { showToast(mensajeError(err), 'error'); } }}>Firmar</Button>
+                                                <Button size="sm" variant="primary" icon={PenLine} onClick={() => setFirmaEtt({ r, e: exp || null, acepto: false })}>Firmar</Button>
                                             </div>
                                         </li>
                                     );
@@ -552,7 +567,7 @@ export default function LaboralView() {
                                                         </div>
                                                     )}
                                                     {turno?.id === f.id && f.role === 'ett' && lab.puedeFirmarEtt && (
-                                                        <div className="mt-1"><Button size="sm" variant="primary" icon={PenLine} onClick={() => conFirmas(e, () => lab.firmarComoEtt(r), 'Firmado en nombre de la ETT')}>Firmar como ETT</Button></div>
+                                                        <div className="mt-1"><Button size="sm" variant="primary" icon={PenLine} onClick={() => setFirmaEtt({ r, e, acepto: false })}>Firmar como ETT</Button></div>
                                                     )}
                                                 </li>
                                             ))}
@@ -826,6 +841,36 @@ export default function LaboralView() {
                     </Modal>
                 );
             })()}
+
+            {/* FIRMA DE LA ETT: el documento y el texto que se acepta, con su casilla */}
+            {firmaEtt && (
+                <Modal
+                    title="Firmar en nombre de la ETT"
+                    subtitle={firmaEtt.r.title}
+                    onClose={() => setFirmaEtt(null)}
+                    size="max-w-md"
+                    footer={<>
+                        <Button onClick={() => setFirmaEtt(null)}>Cancelar</Button>
+                        <Button variant="primary" icon={PenLine} disabled={!firmaEtt.acepto || guardando} onClick={confirmarFirmaEtt}>{guardando ? 'Firmando…' : 'Firmar'}</Button>
+                    </>}
+                >
+                    <div className="space-y-4 text-xs">
+                        <div className="space-y-1">
+                            <div className="text-slate-500">Documento</div>
+                            <div className="text-slate-900 font-medium">{firmaEtt.r.documentName || firmaEtt.r.title}</div>
+                            <Button size="sm" icon={FileText} onClick={() => verDocumento(firmaEtt.r.documentId)}>Ver el documento</Button>
+                        </div>
+                        {firmaEtt.r.signers.filter(f => f.status === 'signed').length > 0 && (
+                            <div className="text-slate-600">Ya han firmado: {firmaEtt.r.signers.filter(f => f.status === 'signed').map(f => `${f.name} (${fechaHora(f.signedAt)})`).join(', ')}</div>
+                        )}
+                        <label htmlFor="acepto-ett" className="flex items-start gap-2 rounded-lg border border-slate-200 p-3 text-slate-800">
+                            <input id="acepto-ett" aria-labelledby="acepto-ett-texto" type="checkbox" checked={firmaEtt.acepto} onChange={(ev) => setFirmaEtt(x => ({ ...x, acepto: ev.target.checked }))} className="mt-0.5 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500" />
+                            <span id="acepto-ett-texto">{firmaEtt.r.acceptanceText}</span>
+                        </label>
+                        <p className="text-[11px] text-slate-500">Firmas con tu sesión: quedan la fecha y la hora, tu usuario, este texto y la huella del documento.</p>
+                    </div>
+                </Modal>
+            )}
 
             {toast && (
                 <div className="fixed bottom-6 right-6 z-50 flex items-center gap-3 px-4 py-3 bg-slate-900 text-white rounded-xl shadow-lg text-sm animate-fade-in max-w-md">

@@ -15,7 +15,7 @@ import {
 import { fileStatus } from './calculoExpedientes';
 import { delay, newId, page } from './memoriaBase';
 import { documentosDeEntidad } from './memoriaEmpresas';
-import { legalDePeticion, memoryRequestRepositories } from './memoriaPeticiones';
+import { legalDePeticion, peticionesDemoSinRetraso } from './memoriaPeticiones';
 import { enmascarar } from './candidatosValores';
 import { contactoDemo } from '../views/personasDemo';
 
@@ -56,15 +56,17 @@ const dia = (iso: string, n: number) => {
 const hoy = () => new Date().toISOString().slice(0, 10);
 const ahora = () => new Date().toISOString();
 const demoDoc = (que: string) => `demo-${que}-${newId()}`;
+/** n días antes del inicio, pero nunca después de ayer (lo registrado no puede tener fecha futura). */
+const antes = (inicio: string, n: number) => { const d = dia(inicio, -n); const ayer = dia(hoy(), -1); return d < ayer ? d : ayer; };
 
 function contrato(inicio: string, firmado: boolean, contrata: boolean): EmploymentContract {
-  const signedAt = firmado ? dia(inicio, -3) : null;
+  const signedAt = firmado ? antes(inicio, 3) : null;
   return {
     id: newId(), kind: 'production', contractKey: '402', contractKeyName: CLAVES['402'], startDate: inicio, endDate: dia(inicio, 85), substitutionReason: null,
     signedAt, documentId: firmado ? demoDoc('contrato') : null,
-    contrataCommunicatedAt: contrata ? dia(inicio, 1) : null, contrataReference: null, contrataDocumentId: null, contrataDueDate: dia(inicio, AJUSTES.contractCommunicationDays),
-    basicCopyDeliveredAt: contrata ? dia(inicio, 2) : null, basicCopyDocumentId: null, basicCopyDueDate: signedAt ? dia(signedAt, AJUSTES.basicCopyDays) : null,
-    status: 'active', cancelReason: null, notes: null, createdByName: 'Ane Uriarte', createdAt: `${dia(inicio, -4)}T10:00:00.000Z`,
+    contrataCommunicatedAt: contrata ? antes(inicio, -1) : null, contrataReference: null, contrataDocumentId: null, contrataDueDate: dia(inicio, AJUSTES.contractCommunicationDays),
+    basicCopyDeliveredAt: contrata ? antes(inicio, -2) : null, basicCopyDocumentId: null, basicCopyDueDate: signedAt ? dia(signedAt, AJUSTES.basicCopyDays) : null,
+    status: 'active', cancelReason: null, notes: null, createdByName: 'Ane Uriarte', createdAt: `${antes(inicio, 4)}T10:00:00.000Z`,
   };
 }
 
@@ -75,13 +77,13 @@ function semilla(requestCode: string, plaza: number, nombre: string, estados: st
   const persona = contactoDemo(nombre) as { id?: string } | null;
   const documentation: Documentacion = {
     idDocumentNumber: true,
-    idDocumentExpiresOn: d === 'b' ? dia(inicio, -20) : '2030-06-30',
+    idDocumentExpiresOn: d === 'b' ? antes(inicio, 20) : '2030-06-30',
     idScan: d === 'e' ? 'pending' : d === 'p' ? null : 'validated',
     ssNumber: d === 'p' ? null : { masked: '•••••0000' },
     iban: d === 'p' ? null : { masked: '•••••1234' },
     pendingValidation: d === 'e' ? 1 : 0,
     documents: [
-      { id: newId(), typeCode: 'candidate_id_document', typeName: 'DNI o NIE', name: `DNI_${nombre.split(' ')[0]}.pdf`, status: d === 'e' ? 'pending' : 'validated', expiresOn: d === 'b' ? dia(inicio, -20) : '2030-06-30', expiredAtStart: d === 'b' },
+      { id: newId(), typeCode: 'candidate_id_document', typeName: 'DNI o NIE', name: `DNI_${nombre.split(' ')[0]}.pdf`, status: d === 'e' ? 'pending' : 'validated', expiresOn: d === 'b' ? antes(inicio, 20) : '2030-06-30', expiredAtStart: d === 'b' },
       { id: newId(), typeCode: 'candidate_privacy_consent', typeName: 'Consentimiento RGPD', name: `RGPD_${nombre.split(' ')[0]}.pdf`, status: 'validated', expiresOn: null, expiredAtStart: false },
     ],
   };
@@ -90,25 +92,23 @@ function semilla(requestCode: string, plaza: number, nombre: string, estados: st
     id: newId(), applicationId: newId(), candidateId: newId(), candidateCode: persona?.id ?? 'CAN-0000', nombre, requestCode, slotNumber: plaza,
     startDate: inicio, notes: null, documentation,
     prl: {
-      trainingDate: prlHecho ? dia(inicio, -4) : null, trainingHours: prlHecho ? 20 : null, trainingDocumentId: prlHecho ? demoDoc('prl') : null,
-      healthSurveillanceResult: p === 'h' ? 'fit' : p === 'b' ? 'unfit' : null, healthSurveillanceDate: p === 'h' || p === 'b' ? dia(inicio, -5) : null, healthSurveillanceDocumentId: null,
-      ppeDeliveredAt: p === 'h' ? dia(inicio, -1) : null, ppeNotes: null, ppeDocumentId: null,
+      trainingDate: prlHecho ? antes(inicio, 4) : null, trainingHours: prlHecho ? 20 : null, trainingDocumentId: prlHecho ? demoDoc('prl') : null,
+      healthSurveillanceResult: p === 'h' ? 'fit' : p === 'b' ? 'unfit' : null, healthSurveillanceDate: p === 'h' || p === 'b' ? antes(inicio, 5) : null, healthSurveillanceDocumentId: null,
+      ppeDeliveredAt: p === 'h' ? antes(inicio, 1) : null, ppeNotes: null, ppeDocumentId: null,
     },
-    ss: a === 'h' ? { date: dia(inicio, -1), documentId: demoDoc('alta'), recordedByName: 'Ane Uriarte', recordedAt: `${dia(inicio, -1)}T10:00:00.000Z` } : { date: null, documentId: null, recordedByName: null, recordedAt: null },
+    ss: a === 'h' ? { date: antes(inicio, 1), documentId: demoDoc('alta'), recordedByName: 'Ane Uriarte', recordedAt: `${antes(inicio, 1)}T10:00:00.000Z` } : { date: null, documentId: null, recordedByName: null, recordedAt: null },
     contracts: k === 'h' || k === 'e' ? [contrato(inicio, k === 'h', k === 'h' && !opciones.sinContrata)] : [],
-    createdAt: `${dia(inicio, -12)}T09:00:00.000Z`, updatedAt: `${dia(inicio, -1)}T09:00:00.000Z`,
+    createdAt: `${antes(inicio, 12)}T09:00:00.000Z`, updatedAt: `${antes(inicio, 1)}T09:00:00.000Z`,
   };
 }
 
 let estado: Promise<{ expedientes: Registro[]; peticiones: Map<string, ServiceRequest> }> | undefined;
-const requests = () => memoryRequestRepositories().requests;
 async function crearEstado() {
-  const peticiones = new Map<string, ServiceRequest>();
-  for (const code of ['PET-2026-0048', 'PET-2026-0050', 'PET-2026-0045', 'PET-2026-0044']) {
-    const s = (await requests().list({ q: code, limit: 5 })).data.find((x) => x.code === code);
-    if (s) peticiones.set(code, await requests().get(s.id));
-  }
-  const ini = (code: string) => peticiones.get(code)?.startDate ?? hoy();
+  // Las cuatro peticiones de una vez, sin el retraso de la demo (la página pública de firma tiene que salir rápido)
+  const peticiones: Map<string, ServiceRequest> = await peticionesDemoSinRetraso(['PET-2026-0048', 'PET-2026-0050', 'PET-2026-0045', 'PET-2026-0044']);
+  // Inicio relativo a hoy, para que haya expedientes que empiezan en los próximos días (cuadra con los indicadores)
+  const INICIO: Record<string, number> = { 'PET-2026-0048': 2, 'PET-2026-0050': 5, 'PET-2026-0045': 12, 'PET-2026-0044': -40 };
+  const ini = (code: string) => dia(hoy(), INICIO[code] ?? 0);
   const e = (code: string, plaza: number, nombre: string, estados: string, opciones?: { sinContrata?: boolean }) => semilla(code, plaza, nombre, estados, ini(code), opciones);
   const expedientes = [
     e('PET-2026-0048', 1, 'Jon Ander Etxebarria Bilbao', 'hhhhh'),
@@ -138,11 +138,13 @@ type FirmaPendiente = { kind: string; requestId: string; employmentContractId: s
 let firmasPendientes: () => Promise<FirmaPendiente[]> = async () => [];
 export const conFirmasDemo = (f: typeof firmasPendientes) => { firmasPendientes = f; };
 
-/** Para la firma de ejemplo (memoriaFirmas.ts): los expedientes con su petición, persona y contratos. */
+/** Para la firma de ejemplo (memoriaFirmas.ts): los expedientes con su petición, persona, inicio y contratos. */
 export async function expedientesDemo() {
   const e = await datos();
-  return e.expedientes.map((r) => ({ id: r.id, requestCode: r.requestCode, requestId: e.peticiones.get(r.requestCode)?.id ?? '', nombre: r.nombre, contratos: r.contracts }));
+  return e.expedientes.map((r) => ({ id: r.id, requestCode: r.requestCode, requestId: e.peticiones.get(r.requestCode)?.id ?? '', nombre: r.nombre, inicio: r.startDate, contratos: r.contracts }));
 }
+/** Las peticiones de ejemplo ya cargadas, para no volver a pedirlas (cada llamada de la demo tiene su retraso). */
+export const peticionesDemoCargadas = async () => (await datos()).peticiones;
 /** Para una firma de ejemplo pendiente: el contrato sin firmar del expediente (si no hay, se registra uno). */
 export async function contratoSinFirmarDemo(hiringFileId: string) {
   const r = (await datos()).expedientes.find((x) => x.id === hiringFileId);
