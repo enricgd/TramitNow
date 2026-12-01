@@ -35,6 +35,25 @@
 		file_server
 	}
 
+	# Página pública de firma (enlaces de un solo uso que la ETT envía por WhatsApp): el mismo build que demo., sin
+	# contraseña, pero solo /firmar/* y los ficheros que necesita; el resto del ERP no se sirve aquí.
+	@firmar host firmar.{$DOMAIN}
+	handle @firmar {
+		header X-Robots-Tag "noindex, nofollow"
+		header Referrer-Policy no-referrer
+		root * /srv/demo
+		@pagina path /firmar/*
+		handle @pagina {
+			rewrite * /index.html
+			file_server
+		}
+		@estaticos path /assets/* /favicon.svg /favicon.ico /logo*.svg
+		handle @estaticos {
+			file_server
+		}
+		respond 404
+	}
+
 	# Web en modo demo: datos de ejemplo en el propio navegador, sin login, sin Supabase ni API
 	# (deploy-web-ejemplo.sh). Abierta a propósito: no contiene datos reales ni llega a la base de datos.
 	@ejemplo host ejemplo.{$DOMAIN}

@@ -32,7 +32,9 @@ services:
     environment:
       DATABASE_URL: ${API_DATABASE_URL}
       SUPABASE_JWT_SECRET: ${JWT_SECRET}
-      CORS_ORIGINS: https://demo.${DOMAIN}
+      CORS_ORIGINS: https://demo.${DOMAIN},https://firmar.${DOMAIN}
+      # Enlaces de firma: subdominio sin contraseña que solo sirve la página pública (Caddyfile, @firmar).
+      SIGNATURE_URL_BASE: https://firmar.${DOMAIN}/firmar/
       PORT: 3000
       # Documentos: la API firma las URL de Storage con la service_role (la web nunca la tiene).
       STORAGE_URL: http://storage:5000

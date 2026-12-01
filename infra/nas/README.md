@@ -7,6 +7,7 @@ gestionado como **Proyecto de UGOS**. Solo para demos: **nunca datos reales de p
 |---|---|
 | Demo web | `https://demo.henrik11.duckdns.org` (usuario y contraseña en el `.env`) |
 | Web de ejemplo | `https://ejemplo.henrik11.duckdns.org` (sin login, solo datos de ejemplo; ver "Web de ejemplo") |
+| Firma | `https://firmar.henrik11.duckdns.org/firmar/<enlace>` (sin contraseña; solo la página pública de firma, mismo build que demo.) |
 | API propia (`apps/api`) | `https://api.henrik11.duckdns.org/v1/...` y `/openapi.json` |
 | Supabase Auth y Storage | `https://api.henrik11.duckdns.org` (`/auth/v1`, `/storage/v1`; PostgREST no se publica) |
 | Supabase Studio | `http://192.168.2.8:8000` (solo red local; usuario `supabase`, contraseña `DASHBOARD_PASSWORD` del `.env`) |

@@ -211,7 +211,7 @@ ramas, copias de seguridad fuera del NAS y un entorno que no sea el NAS de casa.
 | ~~Pagar por debajo de convenio~~ (se bloquea) | Fase 4 | Producto |
 | ~~Margen mínimo y días sin respuesta~~ (configurable por ETT) | Fase 4 | Producto |
 | ~~Cifrado de datos personales y auditoría de accesos~~ (decidido) | Fase 6 | Enric |
-| Firma dentro de la app (simple) desde la fase 7, en vez de firmar fuera y subir (revisar la pregunta 1) | Fase 7, partes 2 y 3 | Enric |
+| ~~Firma dentro de la app (simple) desde la fase 7~~ Decidido el 27/11: firma simple en la app; envío del enlace por WhatsApp a mano (wa.me) y, más adelante, por la API de WhatsApp Business | Fase 7, partes 2 y 3 | Enric |
 | Proveedor y tipo de firma avanzada (preguntas 2 y 3, aplazadas) | Más adelante | Enric |
 | Qué pasos del expediente bloquean, aparte de los legales (pregunta 21, aplazada) | No bloquea: por defecto, avisan | Torre |
 | ~~Quién prepara los riesgos de cada puesto (PRL)~~ (documento del cliente) | Fases 5 y 7 | Producto / laboral |
@@ -260,6 +260,10 @@ Preguntas de la fase 7, contestadas en `ejemplo.henrik11.duckdns.org/preguntasTo
   - 1: sin proveedor por ahora; el expediente queda preparado para conectarlo. **A revisar**: con contratos por día
     (13) y el cliente firmando en la app (23), firmar fuera y subir cada documento no es viable. Propuesta: firma
     simple en la app (quién, cuándo y desde dónde) para el trabajador y el cliente desde la fase 7 **[verificar]**.
+    **Decidido (27/11)**: firma simple en la app. El trabajador firma desde un enlace de un solo uso que la ETT le
+    envía por WhatsApp (botón que abre wa.me con el mensaje preparado, sin cuenta de WhatsApp Business); el cliente,
+    con su usuario. Se guardan las evidencias y el PDF firmado con su huella. El envío automático y el código por
+    WhatsApp o SMS, más adelante.
   - 2 y 3: proveedor y tipo de firma avanzada, aplazados.
   - 4: un firmante por ETT, con el modelo preparado para uno por sucursal.
 - **Prevención de riesgos**:
