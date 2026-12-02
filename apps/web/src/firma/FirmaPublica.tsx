@@ -24,7 +24,7 @@ function Marco({ children, ett }: { children: ReactNode; ett?: string }) {
           <span className="text-base font-semibold">{ett || 'Firma de documentos'}</span>
         </div>
       </header>
-      <main className="max-w-lg mx-auto px-5 py-6 space-y-5 text-base leading-relaxed">{children}</main>
+      <main className="max-w-lg mx-auto px-5 py-6 space-y-5 text-base leading-relaxed [overflow-wrap:anywhere]">{children}</main>
     </div>
   );
 }
@@ -66,9 +66,12 @@ export default function FirmaPublica({ token }: { token: string }) {
   const [enviando, setEnviando] = useState(false);
   const [resultado, setResultado] = useState<'firmado' | 'rechazado' | null>(null);
   const [copia, setCopia] = useState<string | null>(null);
+  // F5: «Firmar» solo cuando el documento se ha cargado en el visor (en la demo no hay PDF)
+  const [docCargado, setDocCargado] = useState(false);
 
   const cargar = () =>
-    repos.publicSignatures.get(token).then(
+    // Sin token (o con uno que no puede serlo): enlace no válido, sin llamar a la API
+    !token ? Promise.resolve(setEstadoEnlace('no_valido')) : repos.publicSignatures.get(token).then(
       (x) => { setS(x); setEstadoEnlace(null); },
       (e) => { setEstadoEnlace(e instanceof ApiError ? (ESTADO_ERROR[e.code] ?? 'error') : 'error'); setError(mensaje(e)); },
     );
@@ -110,19 +113,20 @@ export default function FirmaPublica({ token }: { token: string }) {
   if (resultado === 'firmado') {
     return (
       <Marco ett={ett}>
-        <Aviso icono={CheckCircle2} tono="ok" titulo="Documento firmado">Gracias, {s?.signerName.split(' ')[0]}. Tu ETT ya tiene tu firma.</Aviso>
+        <Aviso icono={CheckCircle2} tono="ok" titulo="Documento firmado">Gracias, {s?.signerName.split(' ')[0]}. Tu firma ha quedado guardada.</Aviso>
         {copia
           ? <a href={copia} target="_blank" rel="noopener" className="block text-center rounded-xl bg-indigo-600 text-white px-5 py-4 text-lg font-semibold">Descargar mi copia firmada</a>
           : <p className="text-center text-slate-500">{DEMO ? 'En la demo no hay archivo: en real aquí se descarga la copia firmada.' : 'Cuando firmen todos, podrás descargar tu copia con este mismo enlace.'}</p>}
       </Marco>
     );
   }
-  if (resultado === 'rechazado') return <Marco ett={ett}><Aviso icono={XCircle} tono="info" titulo="Has rechazado el documento">Tu ETT ya lo sabe y se pondrá en contacto contigo.</Aviso></Marco>;
+  if (resultado === 'rechazado') return <Marco ett={ett}><Aviso icono={XCircle} tono="info" titulo="Has rechazado el documento">Hemos guardado tu respuesta y el motivo. {s?.signerRole === 'worker' ? 'Si tienes dudas, habla con tu ETT.' : 'Si tienes dudas, habla con la ETT.'}</Aviso></Marco>;
   if (estadoEnlace === 'caducado') return <Marco ett={ett}><Aviso icono={Clock} tono="info" titulo="El enlace ha caducado">{PEDIR_OTRO}</Aviso></Marco>;
   if (estadoEnlace === 'bloqueado') return <Marco ett={ett}><Aviso icono={Lock} tono="error" titulo="Enlace bloqueado">Se han agotado los intentos para confirmar tu documento. {PEDIR_OTRO}</Aviso></Marco>;
-  if (estadoEnlace === 'no_valido') return <Marco ett={ett}><Aviso icono={XCircle} tono="info" titulo="Este enlace ya no sirve">Ha caducado, se han agotado los intentos o hay uno más nuevo. {PEDIR_OTRO}</Aviso></Marco>;
+  if (estadoEnlace === 'no_valido') return <Marco ett={ett}><Aviso icono={XCircle} tono="info" titulo="Este enlace no es válido">Puede que haya caducado, que se hayan agotado los intentos o que haya uno más nuevo. {PEDIR_OTRO}</Aviso></Marco>;
   if (!s) return <Marco><Aviso icono={XCircle} tono="error" titulo="No se ha podido abrir">{error}</Aviso></Marco>;
-  if (s.status === 'expired' || s.status === 'cancelled') return <Marco ett={ett}><Aviso icono={Clock} tono="info" titulo="Este documento ya no se puede firmar">{PEDIR_OTRO}</Aviso></Marco>;
+  if (s.status === 'cancelled') return <Marco ett={ett}><Aviso icono={XCircle} tono="info" titulo="La ETT ha anulado esta firma">Ya no hace falta que firmes este documento. Si te mandan otro, te llegará un enlace nuevo.</Aviso></Marco>;
+  if (s.status === 'expired') return <Marco ett={ett}><Aviso icono={Clock} tono="info" titulo="Este documento ya no se puede firmar">El plazo para firmarlo ha terminado. {s.signerRole === 'worker' ? PEDIR_OTRO : 'Pide un enlace nuevo a la ETT.'}</Aviso></Marco>;
   if (s.signerStatus === 'signed') {
     return (
       <Marco ett={ett}>
@@ -145,7 +149,8 @@ export default function FirmaPublica({ token }: { token: string }) {
       </Marco>
     );
   }
-  if (s.signerStatus === 'rejected' || s.status === 'rejected') return <Marco ett={ett}><Aviso icono={XCircle} tono="info" titulo="Documento rechazado">Tu ETT ya lo sabe y se pondrá en contacto contigo.</Aviso></Marco>;
+  if (s.signerStatus === 'rejected') return <Marco ett={ett}><Aviso icono={XCircle} tono="info" titulo="Has rechazado este documento">Tu respuesta quedó guardada. Si tienes dudas, habla con {s.signerRole === 'worker' ? 'tu ETT' : 'la ETT'}.</Aviso></Marco>;
+  if (s.status === 'rejected') return <Marco ett={ett}><Aviso icono={XCircle} tono="info" titulo="Este documento ya no se firma">Otra persona lo ha rechazado. La ETT se pondrá en contacto si hace falta.</Aviso></Marco>;
 
   // Paso 1: confirmar los 4 últimos caracteres del DNI/NIE
   if (s.requiresVerification && !s.verified) {
@@ -177,6 +182,7 @@ export default function FirmaPublica({ token }: { token: string }) {
 
   // Pasos 2 y 3: ver el documento, aceptar y firmar o rechazar
   const r = s.summary;
+  const puedeVerse = !!doc && (doc.url ? docCargado : DEMO);
   return (
     <Marco ett={ett}>
       <div className="space-y-1">
@@ -193,7 +199,7 @@ export default function FirmaPublica({ token }: { token: string }) {
       )}
       {doc?.url ? (
         <div className="space-y-2">
-          <iframe src={doc.url} title="Documento" className="w-full h-[60vh] rounded-xl border border-slate-200 bg-white" />
+          <iframe src={doc.url} title="Documento" onLoad={() => setDocCargado(true)} className="w-full h-[60vh] rounded-xl border border-slate-200 bg-white" />
           <a href={doc.url} target="_blank" rel="noopener" className="flex items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-5 py-3 font-medium"><FileText className="w-5 h-5" />Abrir o descargar el documento</a>
         </div>
       ) : (
@@ -207,10 +213,11 @@ export default function FirmaPublica({ token }: { token: string }) {
           <p className="text-sm font-medium text-indigo-700">Paso 3 de 3</p>
           <label htmlFor="acepto" className="flex items-start gap-3 rounded-xl bg-white border border-slate-200 p-4">
             <input id="acepto" type="checkbox" checked={leido} onChange={(e) => setLeido(e.target.checked)} aria-labelledby="acepto-texto" className="mt-1 w-6 h-6 shrink-0 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500" />
-            <span id="acepto-texto">{s.acceptanceText}</span>
+            <span id="acepto-texto" className="min-w-0 [overflow-wrap:anywhere]">{s.acceptanceText}</span>
           </label>
           <Fallo texto={error} />
-          <Boton disabled={!leido || enviando || !doc} onClick={firmar}>{enviando ? 'Firmando…' : 'Firmar'}</Boton>
+          {!puedeVerse && <p className="text-sm text-slate-500">Para firmar, espera a que se cargue el documento.</p>}
+          <Boton disabled={!leido || enviando || !puedeVerse} onClick={firmar}>{enviando ? 'Firmando…' : 'Firmar'}</Boton>
           <Boton variante="secundario" disabled={enviando} onClick={() => setRechazando(true)}>No quiero firmarlo</Boton>
           <p className="text-xs text-slate-500">Al firmar se guardan la fecha y la hora, los datos de tu conexión y la huella del documento, como prueba de la firma.</p>
         </div>
@@ -221,7 +228,8 @@ export default function FirmaPublica({ token }: { token: string }) {
             <textarea value={motivo} onChange={(e) => setMotivo(e.target.value)} rows={4} className="w-full rounded-xl border border-slate-300 bg-white p-3 text-base focus:outline-none focus:ring-4 focus:ring-indigo-200" placeholder="Por ejemplo: la fecha de inicio no es la que me dijeron" />
           </label>
           <Fallo texto={error} />
-          <Boton variante="peligro" disabled={!motivo.trim() || enviando} onClick={rechazar}>{enviando ? 'Enviando…' : 'Rechazar el documento'}</Boton>
+          <p className="text-sm text-slate-500">{motivo.trim().length < 3 ? 'Escribe al menos 3 caracteres.' : `${motivo.trim().length} de 500 caracteres.`}</p>
+          <Boton variante="peligro" disabled={motivo.trim().length < 3 || motivo.trim().length > 500 || enviando} onClick={rechazar}>{enviando ? 'Enviando…' : 'Rechazar el documento'}</Boton>
           <Boton variante="secundario" disabled={enviando} onClick={() => setRechazando(false)}>Volver</Boton>
         </div>
       )}

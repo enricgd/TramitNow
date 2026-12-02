@@ -7,7 +7,7 @@ import {
     CreditCard, Sparkles, Sliders, Globe, Mail, Phone, Briefcase, FileSpreadsheet,
     Key, Layers, ArrowRight, Save, RefreshCw, AlertCircle, Eye, UserPlus, EyeOff
 } from 'lucide-react';
-import { PageHeader, Button, Badge, Tabs, Modal, Drawer, Card, SectionTitle, Field, TextInput, Interruptor, Notice, Select, IconButton, Confirmar, CargandoPagina, ErrorCarga, Proximamente , fecha } from '../ui';
+import { PageHeader, Button, Badge, Tabs, Modal, Drawer, Card, SectionTitle, Field, TextInput, Interruptor, Notice, Select, IconButton, Confirmar, CargandoPagina, ErrorCarga, Proximamente , fecha , hoyLocal } from '../ui';
 import { datosDeCp } from './codigosPostales';
 import { FORMAS_COBRO } from './serviciosDemo';
 import { useMiEtt, mensajeError, TIPOS_GARANTIA, TIPOS_DOCUMENTO } from './mi-ett/useMiEtt';
@@ -22,7 +22,7 @@ const TIPOS_CCC = ['Personas en misión', 'Personal de estructura'];
 
 // Formato único de fechas de la web (ui/formato.ts)
 const fechaES = (iso) => fecha(iso);
-const diasHasta = (iso) => (iso ? Math.round((new Date(`${iso}T00:00:00`) - new Date(new Date().toISOString().slice(0, 10) + 'T00:00:00')) / 86400000) : null);
+const diasHasta = (iso) => (iso ? Math.round((new Date(`${iso}T00:00:00`) - new Date(hoyLocal() + 'T00:00:00')) / 86400000) : null);
 const DIAS_AVISO = 60;
 
 export default function FichaEttView() {
@@ -954,7 +954,6 @@ export default function FichaEttView() {
                                         </div>
 
                                         <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-xs">
-                                            <span className="text-slate-400">ID: {tpl.id}</span>
                                             <div className="flex items-center gap-2">
                                                 <button
                                                     onClick={() => showToast(`Previsualizando plantilla: ${tpl.name}`, 'info')}
@@ -1782,7 +1781,7 @@ export default function FichaEttView() {
                                     <textarea
                                         id="user-message"
                                         rows="2"
-                                        placeholder="Te damos la bienvenida al backoffice de ETT Global..."
+                                        placeholder="Te damos la bienvenida a la aplicación de la ETT..."
                                         className="w-full p-2 rounded-lg border border-slate-200 bg-white focus:outline-indigo-500 text-xs"
                                     ></textarea>
                                     <p className="text-[11px] text-slate-500 mt-1">Al dar de alta te damos el enlace de invitación con este mensaje, para que se lo envíes tú.</p>

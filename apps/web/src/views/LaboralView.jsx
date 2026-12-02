@@ -11,7 +11,7 @@ import {
 import {
     Page, PageHeader, Card, SectionTitle, KpiTile, EmptyState, Notice, Button, Badge, Avatar, SearchInput,
     Select, Segmented, Field, TextInput, Modal, Drawer, CargandoPagina, ErrorCarga, fecha, fechaHora
-} from '../ui';
+, hoyLocal, isoLocal } from '../ui';
 import { useLaboral, mensajeError } from './laboral/useLaboral';
 
 // Pasos del expediente, en el orden en que se hacen
@@ -44,7 +44,7 @@ const ESTADO_FIRMA = {
 const ESTADO_FIRMANTE = { pending: 'Pendiente', signed: 'Firmado', rejected: 'Rechazado' };
 const CANAL_ENVIO = { whatsapp: 'WhatsApp', copy: 'enlace copiado', email: 'email', sms: 'SMS', other: 'otro medio' };
 const EVENTO_FIRMA = {
-    created: 'Solicitud creada', link_created: 'Enlace generado', link_sent: 'Enlace enviado', viewed: 'Abrió el enlace', verification_failed: 'Identificación fallida',
+    created: 'Solicitud creada', link_created: 'Enlace generado', link_sent: 'Enlace enviado', viewed: 'Abrió el documento', verification_failed: 'Identificación fallida',
     verification_locked: 'Enlace bloqueado por intentos', verified: 'Se identificó', signed: 'Firmó', rejected: 'Rechazó', completed: 'Firmado por todos: copia generada',
     cancelled: 'Anulada', expired: 'Caducada', document_mismatch: 'El documento había cambiado',
 };
@@ -55,16 +55,17 @@ const SALUD = { fit: 'Apto', unfit: 'No apto', waived: 'Renuncia' };
 // ==========================================
 // Formato único de fechas de la web (ui/formato.ts)
 const fechaES = (iso) => fecha(iso);
-const hoyIso = () => new Date().toISOString().slice(0, 10);
+const hoyIso = () => hoyLocal();
 const diasHasta = (iso) => (iso ? Math.round((new Date(`${iso}T00:00:00`) - new Date(new Date().toDateString())) / 86400000) : 99);
-const restarDias = (iso, n) => { const d = new Date(`${iso}T00:00:00`); d.setDate(d.getDate() - n); return d.toISOString().slice(0, 10); };
+const restarDias = (iso, n) => { const d = new Date(`${iso}T00:00:00`); d.setDate(d.getDate() - n); return isoLocal(d); };
 const completo = (e) => e.completo;
 const bloqueado = (e) => e.estadoGeneral === 'blocked';
 const urgencia = (e) => {
     const d = diasHasta(e.inicio);
     if (!e.inicio) return { texto: 'Sin fecha de inicio', tono: 'warning' };
-    if (e.listo) return d <= 0 ? { texto: 'Listo, ya ha empezado', tono: 'success' } : { texto: `Listo · empieza en ${d} ${d === 1 ? 'día' : 'días'}`, tono: 'success' };
+    if (e.listo) return d < 0 ? { texto: 'Listo, ya ha empezado', tono: 'success' } : d === 0 ? { texto: 'Listo · empieza hoy', tono: 'success' } : { texto: `Listo · empieza en ${d} ${d === 1 ? 'día' : 'días'}`, tono: 'success' };
     if (d < 0) return { texto: 'Ya ha empezado', tono: 'danger' };
+    if (d === 0) return { texto: 'Empieza hoy', tono: 'danger' };
     if (d <= 3) return { texto: `Empieza en ${d} ${d === 1 ? 'día' : 'días'}`, tono: 'danger' };
     if (d <= 7) return { texto: `Empieza en ${d} días`, tono: 'warning' };
     return { texto: `Empieza en ${d} días`, tono: 'neutral' };
@@ -286,7 +287,7 @@ export default function LaboralView() {
                 ))}
             </ul>
             <div className="hidden md:block overflow-x-auto">
-                <table className="w-full text-left text-xs">
+                <table className="tabla-listado w-full text-left text-xs">
                     <thead>
                         <tr className="border-b border-slate-200 bg-slate-50 text-[11px] text-slate-500">
                             <th className="py-2 px-3 font-medium">Persona</th>
@@ -315,7 +316,7 @@ export default function LaboralView() {
                                     {conPeticion && (
                                         <td className="py-2.5 px-3">
                                             <button type="button" onClick={() => abrirPeticion(e.petId)} className="text-left hover:text-indigo-700">
-                                                <span className="block text-slate-800 whitespace-nowrap">{e.puesto} · {e.turno.toLowerCase()}</span>
+                                                <span className="block text-slate-800">{e.puesto} · {e.turno.toLowerCase()}</span>
                                                 <span className="text-[11px] text-slate-500">{e.petId} · {e.cliente}</span>
                                             </button>
                                         </td>
@@ -562,8 +563,8 @@ export default function LaboralView() {
                                                     )}
                                                     {turno?.id === f.id && f.role !== 'ett' && lab.puedeGestionarFirmas && (
                                                         <div className="flex flex-wrap gap-1 mt-1">
-                                                            <Button size="sm" variant="primary" icon={MessageCircle} onClick={() => conFirmas(e, () => lab.enviarWhatsApp(f), 'Envío por WhatsApp anotado')}>{f.linkSentAt ? 'Reenviar por WhatsApp' : 'Enviar por WhatsApp'}</Button>
-                                                            <Button size="sm" icon={Copy} onClick={() => { let res; conFirmas(e, async () => { res = await lab.copiarEnlace(f); }, null).then(ok => { if (!ok) return; if (res.copiado) showToast('Enlace copiado: pégalo en el mensaje'); else setAccion({ tipo: 'enlace', e, datos: { url: res.url }, archivos: {} }); }); }}>Copiar enlace</Button>
+                                                            <Button size="sm" variant="primary" icon={MessageCircle} onClick={() => { if (f.linkSentAt && !window.confirm(`Se genera un enlace nuevo y el que se envió el ${fechaHora(f.linkSentAt)} deja de servir. ¿Seguir?`)) return; conFirmas(e, () => lab.enviarWhatsApp(f), 'Envío por WhatsApp anotado'); }}>{f.linkSentAt ? 'Reenviar por WhatsApp' : 'Enviar por WhatsApp'}</Button>
+                                                            <Button size="sm" icon={Copy} title="Genera un enlace nuevo (el anterior deja de servir) y lo copia" onClick={() => { if (f.linkSentAt && !window.confirm(`Se genera un enlace nuevo y el que se envió el ${fechaHora(f.linkSentAt)} deja de servir. ¿Seguir?`)) return; let res; conFirmas(e, async () => { res = await lab.copiarEnlace(f); }, null).then(ok => { if (!ok) return; if (res.copiado) showToast('Enlace nuevo copiado: pégalo en el mensaje'); else setAccion({ tipo: 'enlace', e, firmante: f, datos: { url: res.url }, archivos: {} }); }); }}>Generar enlace nuevo y copiar</Button>
                                                         </div>
                                                     )}
                                                     {turno?.id === f.id && f.role === 'ett' && lab.puedeFirmarEtt && (
@@ -629,6 +630,13 @@ export default function LaboralView() {
                                     <Dato label="Firmado">{c.signedAt ? `el ${fechaES(c.signedAt)}` : 'no'} {c.documentId && <Adjunto id={c.documentId} nombre="contrato" />}</Dato>
                                     <Dato label="Contrat@">{c.contrataCommunicatedAt ? `el ${fechaES(c.contrataCommunicatedAt)}${c.contrataReference ? ` (${c.contrataReference})` : ''}` : `antes del ${fechaES(c.contrataDueDate)}`}</Dato>
                                     <Dato label="Copia básica">{c.basicCopyDeliveredAt ? `entregada el ${fechaES(c.basicCopyDeliveredAt)}` : c.basicCopyDueDate ? `antes del ${fechaES(c.basicCopyDueDate)}` : 'cuando esté firmado'}</Dato>
+                                </div>
+                            ))}
+                            {d.contracts.filter(c => c.status === 'cancelled').map(c => (
+                                <div key={c.id} className="rounded-md border border-dashed border-slate-200 p-2 text-slate-400">
+                                    <span className="line-through">{c.contractKey} · {MODALIDAD[c.kind]} · {fechaES(c.startDate)} a {c.endDate ? fechaES(c.endDate) : 'sin fin'}</span>
+                                    <span className="ml-1 no-underline"><Badge>Anulado</Badge></span>
+                                    {c.cancelReason && <div className="text-[11px]">Motivo: {c.cancelReason}</div>}
                                 </div>
                             ))}
                             {lab.puede.contrato && <Button size="sm" variant={d.contracts.some(c => c.status === 'active') ? 'ghost' : 'secondary'} icon={Plus} onClick={() => abrirAccion('contrato', e)}>Registrar contrato</Button>}
@@ -749,17 +757,20 @@ export default function LaboralView() {
                 return (
                     <Modal
                         title={titulos[tipo]}
-                        subtitle={`${e.nombre} · ${e.petId} · Plaza ${e.plaza}`}
+                        subtitle={tipo === 'enlace' && accion.firmante ? `Para ${accion.firmante.name} · ${e.petId}` : `${e.nombre} · ${e.petId} · Plaza ${e.plaza}`}
                         onClose={() => setAccion(null)}
                         size="max-w-md"
-                        footer={tipo === 'enlace' ? <Button onClick={() => setAccion(null)}>Cerrar</Button> : <>
+                        footer={tipo === 'enlace' ? <>
+                            <Button onClick={() => setAccion(null)}>Cerrar sin anotarlo</Button>
+                            <Button variant="primary" icon={CheckCircle2} onClick={() => conFirmas(e, () => lab.anotarCopiado(accion.firmante), 'Envío anotado').then(ok => ok && setAccion(null))}>Ya lo he copiado</Button>
+                        </> : <>
                             <Button onClick={() => setAccion(null)}>Cancelar</Button>
                             <Button variant={conMotivo ? 'danger' : 'primary'} icon={conMotivo ? X : CheckCircle2} disabled={guardando || (conMotivo && !datos.motivo.trim()) || (tipo === 'pedirFirma' && !datos.documentId && !accion.archivos.pdf)} onClick={registrar}>{guardando ? 'Guardando…' : conMotivo ? 'Anular' : tipo === 'pedirFirma' ? 'Crear la solicitud' : 'Registrar'}</Button>
                         </>}
                     >
                         <div className="space-y-4 text-xs">
                             {tipo === 'enlace' && <>
-                                <p className="text-slate-600">El navegador no ha dejado copiarlo. Selecciónalo y cópialo a mano:</p>
+                                <p className="text-slate-600">El navegador no ha dejado copiarlo. Selecciónalo y cópialo a mano; al pulsar «Ya lo he copiado» queda anotado el envío.</p>
                                 <input readOnly value={datos.url} onFocus={(ev) => ev.target.select()} autoFocus className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs font-mono" />
                             </>}
                             {tipo === 'pedirFirma' && <>
@@ -865,7 +876,7 @@ export default function LaboralView() {
                         )}
                         <label htmlFor="acepto-ett" className="flex items-start gap-2 rounded-lg border border-slate-200 p-3 text-slate-800">
                             <input id="acepto-ett" aria-labelledby="acepto-ett-texto" type="checkbox" checked={firmaEtt.acepto} onChange={(ev) => setFirmaEtt(x => ({ ...x, acepto: ev.target.checked }))} className="mt-0.5 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500" />
-                            <span id="acepto-ett-texto">{firmaEtt.r.acceptanceText}</span>
+                            <span id="acepto-ett-texto" className="min-w-0 [overflow-wrap:anywhere]">{firmaEtt.r.acceptanceText}</span>
                         </label>
                         <p className="text-[11px] text-slate-500">Firmas con tu sesión: quedan la fecha y la hora, tu usuario, este texto y la huella del documento.</p>
                     </div>

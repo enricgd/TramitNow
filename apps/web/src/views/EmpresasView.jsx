@@ -288,7 +288,7 @@ return companies.filter(c => {
               : <EmptyState icon={Building2} title={companies.length ? 'No hay empresas con estos filtros' : 'Todavía no hay empresas'} text={companies.length || searchTerm ? 'Prueba con otra búsqueda o cambia los filtros.' : 'Da de alta la primera con «Nueva empresa».'} />
           ) : (
             <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
+              <table className="tabla-listado w-full text-left text-xs">
                 <thead>
                   <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-medium text-slate-500">
                     <th className="py-2 px-3 font-medium">Empresa</th>
@@ -296,8 +296,8 @@ return companies.filter(c => {
                     <th className="py-2 px-3 font-medium">CIF</th>
                     <th className="py-2 px-3 font-medium">Contacto principal</th>
                     <th className="py-2 px-3 font-medium">Preparación</th>
-                    <th className="py-2 px-3 font-medium">Responsable</th>
-                    <th className="py-2 px-3 font-medium">{verEliminadas ? 'Eliminada' : 'Última actividad'}</th>
+                    <th className="hidden xl:table-cell py-2 px-3 font-medium">Responsable</th>
+                    <th className="hidden xl:table-cell py-2 px-3 font-medium">{verEliminadas ? 'Eliminada' : 'Última actividad'}</th>
                     <th className="py-2 px-3" aria-label="Acciones"></th>
                   </tr>
                 </thead>
@@ -325,7 +325,7 @@ return (
                           )}
                         </td>
                         <td className="py-2.5 px-3">
-                          {company.sector ? <Badge>{company.sector}</Badge> : <span className="text-slate-400">Sin categoría</span>}
+                          {company.sector ? <span className="block max-w-[200px] truncate text-[11px] text-slate-600" title={company.sector}>{company.sector}</span> : <span className="text-slate-400">Sin categoría</span>}
                         </td>
                         <td className="py-2.5 px-3 font-mono text-slate-600 whitespace-nowrap">{company.cif}</td>
                         <td className="py-2.5 px-3">
@@ -348,8 +348,8 @@ return (
                             ))}
                           </div>
                         </td>
-                        <td className="py-2.5 px-3 text-slate-600 whitespace-nowrap">{company.owner}</td>
-                        <td className="py-2.5 px-3 text-[11px] text-slate-500"><div className="max-w-[180px] truncate" title={company.lastActivity}>{verEliminadas ? `El ${company.deletedAt}` : company.lastActivity}</div></td>
+                        <td className="hidden xl:table-cell py-2.5 px-3 text-slate-600 whitespace-nowrap">{company.owner}</td>
+                        <td className="hidden xl:table-cell py-2.5 px-3 text-[11px] text-slate-500"><div className="max-w-[180px] truncate" title={company.lastActivity}>{verEliminadas ? `El ${company.deletedAt}` : company.lastActivity}</div></td>
                         <td className="py-2.5 px-3 text-right" onClick={(e) => e.stopPropagation()}>
                           {verEliminadas ? (
                             <Button size="sm" icon={RotateCcw} onClick={() => restaurar('empresa', company.id)}>Recuperar</Button>
@@ -774,7 +774,7 @@ return (
                 <div className="min-w-[14rem] flex-1">
                   <h3 className="text-sm font-semibold text-slate-900">Directorio de contactos de la empresa</h3>
                   <p className="text-xs text-slate-500">
-                    Solo se exige nombre y teléfono/email. No pedimos DNI.
+                    Solo se exige nombre y teléfono o email. El DNI o NIE, solo de quien firma los CPD (para firmarlos en la app).
                   </p>
                 </div>
                 <div className="flex items-center gap-2">
@@ -2033,6 +2033,9 @@ if (!ok) setIsSubmitting(false);
       const [guardando, setGuardando] = useState(false);
       const [types, setTypes] = useState(initialData?.types || ['Comercial', 'Solicitante']);
       const [notes, setNotes] = useState(initialData?.notes || '');
+      const [firmaCpd, setFirmaCpd] = useState(!!initialData?.firmaCpd);
+      const [docTipo, setDocTipo] = useState(initialData?.docTipo || 'nif');
+      const [docNumero, setDocNumero] = useState(initialData?.docNumero || '');
       const [errors, setErrors] = useState({});
 
       const ROLES_BASE = ['Comercial', 'Solicitante', 'Operativo', 'Valida horas', 'Facturación', 'RR. HH.', 'Prevención / PRL', 'Dirección'];
@@ -2082,7 +2085,10 @@ const ok = await onSave({
   isMain,
   isQuoteRecipient,
   types: finalTypes,
-  notes
+  notes,
+  firmaCpd,
+  docTipo,
+  docNumero,
 });
 if (!ok) setGuardando(false);
       };
@@ -2219,6 +2225,25 @@ if (!ok) setGuardando(false);
           Establecer como contacto principal de la ficha de empresa
         </span>
       </label>
+    </div>
+
+    <div className="rounded-lg border border-slate-200 p-3 space-y-2">
+      <label className="flex items-start gap-2 text-slate-700">
+        <input type="checkbox" checked={firmaCpd} onChange={(e) => { setFirmaCpd(e.target.checked); onChange(); }} className="mt-0.5 rounded text-indigo-600 focus:ring-indigo-500" />
+        <span><span className="font-semibold">Firma los CPD</span><span className="block text-[11px] text-slate-500">Para firmar en la app, al abrir el enlace confirma los 4 últimos caracteres de su documento.</span></span>
+      </label>
+      {firmaCpd && (
+        <div className="grid grid-cols-3 gap-2">
+          <select value={docTipo} onChange={(e) => { setDocTipo(e.target.value); onChange(); }} aria-label="Tipo de documento" className="px-2 py-1.5 border border-slate-200 rounded text-xs">
+            <option value="nif">DNI/NIF</option>
+            <option value="nie">NIE</option>
+            <option value="passport">Pasaporte</option>
+            <option value="other">Otro</option>
+          </select>
+          <input value={docNumero} onChange={(e) => { setDocNumero(e.target.value.toUpperCase()); onChange(); }} placeholder="Número del documento" aria-label="Número del documento" className="col-span-2 px-3 py-1.5 border border-slate-200 rounded text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+          {!docNumero.trim() && <p className="col-span-3 text-[11px] text-amber-700">Sin el documento no podrá firmar los CPD en la app.</p>}
+        </div>
+      )}
     </div>
 
     <div>

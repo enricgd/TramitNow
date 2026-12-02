@@ -7,7 +7,13 @@ import { SesionProvider } from './sesion';
 import FirmaPublica from './firma/FirmaPublica';
 
 /** Enlace de firma: /firmar/<token> (el de la API) o #/firmar/<token>. */
-const tokenDeFirma = () => window.location.pathname.match(/^\/firmar\/([^/?#]+)/)?.[1] ?? window.location.hash.match(/^#\/firmar\/([^/?#]+)/)?.[1] ?? null;
+/** Enlace de firma: /firmar/<token> (el de la API) o #/firmar/<token>. Cualquier /firmar… sin token válido da '' (enlace no válido), nunca el login del ERP. */
+const tokenDeFirma = () => {
+  const ruta = window.location.pathname.match(/^\/firmar(?:\/|$)(.*)$/) ?? window.location.hash.match(/^#\/firmar(?:\/|$)(.*)$/);
+  if (!ruta) return null;
+  const token = ruta[1].split(/[/?#]/)[0];
+  return /^[A-Za-z0-9_-]{4,200}$/.test(token) ? token : '';
+};
 
 const NO_TENANT = 'Tu usuario no tiene acceso a ninguna ETT. Pide a tu administrador que te dé de alta.';
 
@@ -21,7 +27,7 @@ export default function Root() {
     window.addEventListener('hashchange', alCambiar);
     return () => window.removeEventListener('hashchange', alCambiar);
   }, []);
-  return firma ? <FirmaPublica key={firma} token={decodeURIComponent(firma)} /> : <RootApp />;
+  return firma !== null ? <FirmaPublica key={firma} token={firma} /> : <RootApp />;
 }
 
 function RootApp() {

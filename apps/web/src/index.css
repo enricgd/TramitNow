@@ -26,3 +26,8 @@
   50% { opacity: 0.6; }
 }
 .animate-pulse-subtle { animation: pulse-subtle 2s cubic-bezier(0.4, 0, 0.6, 1) infinite; }
+
+/* Listados anchos: la columna de acciones queda siempre a la vista al desplazar la tabla (pantallas de ~1040 px) */
+.tabla-listado th:last-child,
+.tabla-listado td:last-child { position: sticky; right: 0; background: #fff; box-shadow: -8px 0 8px -8px rgb(15 23 42 / 0.18); }
+.tabla-listado thead th:last-child { background: rgb(248 250 252); }

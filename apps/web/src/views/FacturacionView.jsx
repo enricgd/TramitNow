@@ -9,7 +9,7 @@ import {
 import {
     Page, PageHeader, Card, SectionTitle, KpiTile, EmptyState, Notice, Button, IconButton, Badge, SearchInput,
     Select, Field, TextInput, Modal, Drawer, Confirmar, Tabs
-, fecha, euros as importe, cantidad } from '../ui';
+, fecha, euros as importe, cantidad , hoyLocal } from '../ui';
 import { SUCURSALES, SUCURSALES_USUARIO, veVariasSucursales, sucursalDeCliente, sucursal } from './sucursalesDemo';
 import { SERVICIOS_INICIALES, FORMAS_COBRO, CLAVE_SERVICIO_PENDIENTE } from './serviciosDemo';
 
@@ -135,7 +135,7 @@ const MOTIVOS_RECTIFICACION = ['Error en las horas', 'Error en la tarifa', 'Erro
 // UTILIDADES
 // ==========================================
 const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
-const hoyIso = () => new Date().toISOString().slice(0, 10);
+const hoyIso = () => hoyLocal();
 // Formato único de fechas de la web (ui/formato.ts)
 const fechaES = (iso) => fecha(iso);
 const sumar = (iso, n) => { const d = new Date(`${iso}T00:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };

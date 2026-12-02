@@ -309,6 +309,7 @@ export function presupuestoVista(q: Quote, v: QuoteVersion, r: Resolver) {
   const iva = Object.entries(IVAS).find(([, n]) => n === Number(v.vatRate))?.[0];
   return {
     _id: q.id,
+    _companyId: q.companyId,
     _versionId: v.id,
     _clientIdGuardado: q.clientId,
     _editable: v.editable,

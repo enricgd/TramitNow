@@ -64,6 +64,10 @@ export type ContactoVista = {
   isMain: boolean;
   isQuoteRecipient: boolean;
   notes: string;
+  /** Firma los CPD, con su documento (para la firma en la app). */
+  firmaCpd: boolean;
+  docTipo: 'nif' | 'nie' | 'passport' | 'other' | '';
+  docNumero: string;
   suspendido: boolean;
   portal?: { activo: boolean; desde: string | null; invitado: string | null; ultimoAcceso: string | null; permisos: string[] };
 };
@@ -333,6 +337,9 @@ function contactoVista(c: ClientContact, portal: Record<string, ContactPortalAcc
     isMain: c.isMain,
     isQuoteRecipient: c.isQuoteRecipient,
     notes: c.notes ?? '',
+    firmaCpd: !!c.signsCpds,
+    docTipo: c.documentType ?? '',
+    docNumero: c.documentNumber ?? '',
     suspendido: !!c.suspended,
     portal: p ? { activo: p.active, desde: p.since, invitado: p.invitedAt, ultimoAcceso: p.lastAccess, permisos: p.permissions } : undefined,
   };
@@ -502,6 +509,10 @@ export type DatosContacto = {
   isQuoteRecipient: boolean;
   types: string[];
   notes: string;
+  /** Firma los CPD (en la app: confirma los 4 últimos de su documento). */
+  firmaCpd?: boolean;
+  docTipo?: 'nif' | 'nie' | 'passport' | 'other' | '';
+  docNumero?: string;
 };
 export type DatosCentro = {
   id?: string;
@@ -684,6 +695,10 @@ export function useEmpresas({ busqueda: escrita, eliminadas, pagina, seleccionad
       isQuoteRecipient: d.isQuoteRecipient,
       notes: vacioANull(d.notes),
       ...rolesDeEtiquetas(d.types),
+      // El documento solo de quien firma los CPD (la API lo rechaza en los demás)
+      signsCpds: !!d.firmaCpd,
+      documentType: d.firmaCpd && d.docNumero?.trim() ? (d.docTipo || 'nif') : null,
+      documentNumber: d.firmaCpd ? vacioANull(d.docNumero ?? '') : null,
     };
     // Solo hay un contacto principal: si se marca otro, el anterior deja de serlo.
     const anterior = d.isMain ? ficha.contactos.find((c) => c.isMain && c.id !== d.id) : undefined;

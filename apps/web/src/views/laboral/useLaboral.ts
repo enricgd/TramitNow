@@ -205,9 +205,12 @@ export function useLaboral() {
   const copiarEnlace = useCallback(async (f: SignatureSigner) => {
     const l = await repos.signatures.link(f.id);
     const copiado = await navigator.clipboard.writeText(l.url).then(() => true, () => false);
-    await repos.signatures.markSent(f.id, 'copy');
+    // Solo se anota el envío si se ha copiado (si no, al confirmarlo en la ventana del enlace)
+    if (copiado) await repos.signatures.markSent(f.id, 'copy');
     return { url: l.url, copiado };
   }, []);
+  /** Anota que se ha copiado a mano el enlace que el navegador no dejó copiar. */
+  const anotarCopiado = useCallback((f: SignatureSigner) => repos.signatures.markSent(f.id, 'copy'), []);
   const anularFirma = useCallback(async (r: SignatureRequest, motivo: string) => { const x = await repos.signatures.cancel(r.id, motivo); recargar(); return x; }, [recargar]);
   /** Firma con su sesión en nombre de la ETT: con el texto de aceptación y la huella del documento que se enseña. */
   const firmarComoEtt = useCallback(async (r: SignatureRequest) => {
@@ -248,6 +251,7 @@ export function useLaboral() {
     pedirFirma,
     enviarWhatsApp,
     copiarEnlace,
+    anotarCopiado,
     anularFirma,
     firmarComoEtt,
     evidencias,

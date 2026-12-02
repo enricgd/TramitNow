@@ -10,9 +10,10 @@ import {
     Copy, Star, Hash, FileCheck2, UserX, AlertOctagon, Share2, ArrowUpRight,
     Grid, List, SlidersHorizontal, ArrowLeft, BookmarkCheck, UploadCloud, ChevronLeft
 } from 'lucide-react';
-import { Page, PageHeader, Card, SectionTitle, KpiTile, EmptyState, Notice, Button, IconButton, Badge, Avatar, SearchInput, Select, Field, TextInput, Interruptor, Segmented, Tabs, Drawer, Modal, Confirmar, CargandoPagina, ErrorCarga , fecha, fechaHora } from '../ui';
+import { Page, PageHeader, Card, SectionTitle, KpiTile, EmptyState, Notice, Button, IconButton, Badge, Avatar, SearchInput, Select, Field, TextInput, Interruptor, Segmented, Tabs, Drawer, Modal, Confirmar, CargandoPagina, ErrorCarga , fecha, fechaHora , hoyLocal, isoLocal, useAvisoSinGuardar } from '../ui';
 import { DEMO } from '../modo';
 import { useCandidatos, mensajeError } from './candidatos/useCandidatos';
+import { useEttActiva } from '../cabecera/useCabecera';
 import { PROVINCIAS_CP, POBLACIONES_CP } from './codigosPostales';
 
 // Datos: useCandidatos (candidatos/useCandidatos.ts), de la API o, en la demo, de memoriaCandidatos.ts. La pantalla
@@ -161,12 +162,12 @@ function SelectorIdiomas({ valores, onChange, idiomas, onAnadirIdioma }) {
 const DIAS_AVISO_CADUCIDAD = 30;
 const TIPOS_DOCUMENTO_CANDIDATO = ['DNI/NIE', 'Seguridad Social', 'RGPD', 'Carné de carretillero', 'Formación PRL', 'Manipulador de alimentos', 'Permiso de conducir', 'CV', 'Otro'];
 const URL_PORTAL_CANDIDATOS = 'https://ettglobal.tramitnow.com/candidatos';
-const hoyIso = () => new Date().toISOString().slice(0, 10);
+const hoyIso = () => hoyLocal();
 // Formato único de fechas de la web (ui/formato.ts)
 const fechaES = (iso) => fecha(iso);
 const edadDe = (iso) => Math.floor((new Date(hoyIso()) - new Date(iso)) / (365.25 * 86400000));
 const diasPara = (iso) => (iso ? Math.round((new Date(`${iso}T00:00:00`) - new Date(new Date().toDateString())) / 86400000) : null);
-const sumarAnios = (iso, n) => { const d = new Date(`${iso}T00:00:00`); d.setFullYear(d.getFullYear() + n); return d.toISOString().slice(0, 10); };
+const sumarAnios = (iso, n) => { const d = new Date(`${iso}T00:00:00`); d.setFullYear(d.getFullYear() + n); return isoLocal(d); };
 const estadoDocumento = (doc) => {
     if (doc.status === 'Pendiente de validar') return { id: 'pendiente', texto: 'Pendiente de validar', tono: 'info' };
     if (doc.status === 'Rechazado') return { id: 'rechazado', texto: 'Rechazado', tono: 'danger' };
@@ -181,7 +182,8 @@ const faltantes = (c) => {
     const doc = (tipo) => (c.documents || []).find(d => d.type === tipo);
     if (!c.dni || !doc('DNI/NIE')) f.push({ texto: 'Documento de identidad', detalle: 'Falta el DNI o NIE escaneado.', pestana: 'documentos' });
     else if (estadoDocumento(doc('DNI/NIE')).id === 'caducado') f.push({ texto: 'Documento de identidad caducado', detalle: 'Pide el documento renovado.', pestana: 'documentos' });
-    if (!doc('RGPD') || estadoDocumento(doc('RGPD')).id === 'caducado') f.push({ texto: 'Consentimiento RGPD', detalle: 'Sin él no se puede presentar al cliente.', pestana: 'documentos' });
+    // El consentimiento manda (puede estar registrado sin el documento escaneado): así la ficha no dice «falta» y «vigente» a la vez
+    if (!['Vigente', 'Próximo a caducar'].includes(c.rgpdStatus)) f.push({ texto: 'Consentimiento RGPD', detalle: 'Sin él no se puede presentar al cliente.', pestana: 'documentos' });
     (c.documents || []).filter(d => ['Pendiente de validar', 'Rechazado'].includes(d.status)).forEach(d => f.push({ texto: `${d.type} ${d.status === 'Rechazado' ? 'rechazado' : 'sin validar'}`, detalle: d.status === 'Rechazado' ? `Motivo: ${d.motivoRechazo}. Hay que pedirlo de nuevo.` : 'Ábrelo y comprueba que es correcto.', pestana: 'documentos' }));
     if (!c.nss) f.push({ texto: 'Número de la Seguridad Social', detalle: 'Necesario para el alta.', pestana: 'personal' });
     if (!c.iban) f.push({ texto: 'Cuenta bancaria', detalle: 'Necesaria para pagar la nómina.', pestana: 'personal' });
@@ -318,6 +320,10 @@ export default function CandidatosView() {
     // State
     // Datos (useCandidatos): la pantalla trabaja sobre su copia y la cambia con lo que devuelve la API
     const can = useCandidatos();
+    // Nombre de la ETT activa para los mensajes y la cláusula RGPD (no un nombre fijo).
+    const ettActiva = useEttActiva().ett;
+    const nombreEtt = ettActiva?.comercial || 'tu ETT';
+    const razonSocialEtt = ettActiva?.nombre || 'la ETT';
     const [candidates, setCandidates] = useState([]);
     const [petitions, setPetitions] = useState([]);
     useEffect(() => { if (can.listado) setCandidates(can.listado); }, [can.listado]);
@@ -451,6 +457,8 @@ export default function CandidatosView() {
     };
 
     const SECCIONES_EDICION = { personal: 'Datos personales', profesional: 'Perfil y carnés', disponibilidad: 'Disponibilidad' };
+    // Ficha en edición con algo cambiado: avisa antes de recargar o de cambiar de pantalla
+    useAvisoSinGuardar(!!edicion && JSON.stringify(edicion.datos) !== JSON.stringify(selectedCandidateForDetail));
     const empezarEdicion = (seccion) => setEdicion({ seccion, datos: JSON.parse(JSON.stringify(selectedCandidateForDetail)), errores: {} });
     const campo = (k, v) => setEdicion(e => ({ ...e, datos: { ...e.datos, [k]: v } }));
     const cambiarCp = (v) => {
@@ -536,7 +544,7 @@ export default function CandidatosView() {
         setAvisoDocs({
             docIds: docs.map(d => d.id),
             asunto: docs.length === 1 ? `Tienes que renovar tu ${docs[0].type}` : 'Tienes documentos por renovar',
-            mensaje: `Hola, ${c.name}:\n\nPara poder seguir contando contigo necesitamos que renueves:\n${lineas}\n\nPuedes subirlos desde tu área de candidato: ${URL_PORTAL_CANDIDATOS}\n\nGracias,\nETT Global`,
+            mensaje: `Hola, ${c.name}:\n\nPara poder seguir contando contigo necesitamos que renueves:\n${lineas}\n\nPuedes subirlos desde tu área de candidato: ${URL_PORTAL_CANDIDATOS}\n\nGracias,\n${nombreEtt}`,
             recordar: true,
         });
     };
@@ -592,6 +600,9 @@ export default function CandidatosView() {
         });
     }, [candidates, searchQuery, statusFilter, sourceFilter, savedPreset, porDocumento]);
 
+    // Título del botón «Asignar» cuando ya ocupa una plaza (no se le asigna a otra)
+    const ocupaPlaza = (c) => (c.assignedMission ? `Ya ocupa la plaza ${c.assignedMission.plazaNum ?? ''} de ${c.assignedMission.petitionId}`.replace('plaza  de', 'plaza de') : undefined);
+
     // Handlers
     const handleSelectAll = (e) => {
         if (e.target.checked) {
@@ -608,9 +619,12 @@ export default function CandidatosView() {
     };
 
     // Start Assign Wizard for a single candidate
-    const startAssignWizard = (candidate, petId = petitions[0]?.id, step = 1) => {
-        // Una petición = un puesto: el puesto es el único de la petición
-        const pet = petitions.find(p => p.id === petId) || petitions[0];
+    const startAssignWizard = (candidate, petId, step = 1) => {
+        // Una petición = un puesto: el puesto es el único de la petición. Sin petición indicada, se preselecciona la
+        // primera con plazas libres en la que no esté ya (nunca una completa).
+        const yaEsta = (p) => (candidate.candidaturas || []).some(x => x.petId === p.id);
+        const conLibres = (p) => p.positions[0]?.plazas.some(z => z.status === 'Vacante');
+        const pet = (petId && petitions.find(p => p.id === petId)) || petitions.find(p => conLibres(p) && !yaEsta(p)) || petitions.find(conLibres) || petitions[0];
         const pos = pet?.positions[0];
         if (!pet) { showToast('No hay peticiones activas', 'Las candidaturas se crean sobre una petición activa de la sucursal de la cabecera.', 'info'); return; }
         
@@ -711,12 +725,14 @@ export default function CandidatosView() {
         const propuesta = assignmentMode === 'propuesta';
         const nombre = `${candidate.name} ${candidate.lastName}`;
         const slotId = pos?.plazas.find(x => x.plazaNum === Number(selectedPlazaNum))?._slotId || null;
+        const ya = (candidate.candidaturas || []).find(x => x.petId === selectedPetitionId);
+        if (ya && !propuesta) { showToast('Ya está en la selección', `${nombre} ya tiene una candidatura en ${selectedPetitionId} (${ya.estado.toLowerCase()}). No se ha cambiado nada.`, 'info'); return; }
         const r = await ejecutar(() => can.asignar(candidate, selectedPetitionId, propuesta ? 'propuesta' : 'seleccion', slotId, wizardState.overrideReason, wizardState.aceptacion));
         if (!r) return;
         ponerCandidato(r.ficha);
         setWizardState(prev => ({ ...prev, isOpen: false }));
         showToast(
-            propuesta ? 'Propuesta enviada al cliente' : 'Candidatura iniciada',
+            propuesta ? 'Propuesta registrada' : 'Candidatura iniciada',
             propuesta
                 ? `${nombre} propuesto/a para la plaza ${selectedPlazaNum} de ${selectedPetitionId}. El cliente la confirma en Peticiones.${r.avisos.length ? ` Aviso: ${r.avisos.join(', ').toLowerCase()}.` : ''}`
                 : `${nombre} en selección para ${selectedPetitionId} · ${pos?.title}.`,
@@ -737,7 +753,7 @@ export default function CandidatosView() {
         setContactModalCandidate(candidate);
         setContactChannel('Llamada');
         setContactTemplate('libre');
-        setContactMessage(`Hola ${candidate.name}, te contactamos desde ETT Global en relación a nuevas vacantes en el sector logístico...`);
+        setContactMessage(`Hola ${candidate.name}, te contactamos desde ${nombreEtt} en relación a nuevas vacantes en el sector logístico...`);
         setContactResult('Interesado y disponible');
         setContactNote('');
     };
@@ -778,7 +794,7 @@ export default function CandidatosView() {
             { name: 'Kevin', lastName: 'García Dos Santos', dni: 'X0000413E', category: 'Operario/a de almacén', experience: 4 },
         ];
         const x = importados[Math.floor(Math.random() * importados.length)];
-        const vm = await ejecutar(() => can.crear({ ...x, dniExpiry: '2028-06-15', phone: '+34 600 000 413', email: `${x.name.toLowerCase()}@example.com`, city: 'Basauri', carretillero: x.category === 'Carretillero/a', rgpd: true, source: portalName }),
+        const vm = await ejecutar(() => can.crear({ ...x, dniExpiry: '2028-06-15', phone: '+34 600 000 413', email: `${x.name.toLowerCase()}@example.com`, city: 'Basauri', carretillero: x.category === 'Carretillero/a', rgpd: false, source: portalName }),
             'Importación completada', `1 nuevo candidato importado desde ${portalName}: ${x.name} ${x.lastName}.`);
         if (!vm) return;
         setCandidates(prev => [vm, ...prev.filter(y => y._id !== vm._id)]);
@@ -1008,7 +1024,7 @@ export default function CandidatosView() {
                     ) : (<>
                         {/* En móvil, la vista de tabla se ve como tarjetas (la tabla, desde md) */}
                         {viewMode === 'table' && <div className="hidden md:block overflow-x-auto">
-                            <table className="w-full text-left text-xs">
+                            <table className="tabla-listado w-full text-left text-xs">
                                 <thead>
                                     <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-medium text-slate-500">
                                         <th className="py-2 pl-3 pr-1 w-8">
@@ -1023,9 +1039,9 @@ export default function CandidatosView() {
                                         <th className="py-2 px-3 font-medium">Candidato</th>
                                         <th className="py-2 px-3 font-medium">Perfil principal</th>
                                         <th className="py-2 px-3 font-medium">Contacto</th>
-                                        <th className="py-2 px-3 font-medium">Ubicación</th>
+                                        <th className="hidden xl:table-cell py-2 px-3 font-medium">Ubicación</th>
                                         <th className="py-2 px-3 font-medium">Documentación</th>
-                                        <th className="py-2 px-3 font-medium">Origen</th>
+                                        <th className="hidden xl:table-cell py-2 px-3 font-medium">Origen</th>
                                         <th className="py-2 px-3 font-medium">Estado</th>
                                         <th className="py-2 px-3 font-medium">Petición o misión</th>
                                         <th className="py-2 px-3" aria-label="Acciones"></th>
@@ -1076,12 +1092,12 @@ export default function CandidatosView() {
                                                     <div className="text-slate-700 whitespace-nowrap">{c.phone}</div>
                                                     <div className="text-[11px] text-slate-500 truncate max-w-[170px]" title={c.email}>{c.email}</div>
                                                 </td>
-                                                <td className="py-2.5 px-3">
+                                                <td className="hidden xl:table-cell py-2.5 px-3">
                                                     <div className="text-slate-700 whitespace-nowrap">{c.city}</div>
                                                     <div className="text-[11px] text-slate-500 whitespace-nowrap">{c.distance}</div>
                                                 </td>
                                                 <td className="py-2.5 px-3">{renderDocumentacion(c)}</td>
-                                                <td className="py-2.5 px-3 text-slate-600 whitespace-nowrap">{c.source}</td>
+                                                <td className="hidden xl:table-cell py-2.5 px-3 text-slate-600 whitespace-nowrap">{c.source}</td>
                                                 <td className="py-2.5 px-3">{renderStatusBadge(c.status)}</td>
                                                 <td className="py-2.5 px-3">
                                                     {c.assignedMission ? (
@@ -1099,7 +1115,7 @@ export default function CandidatosView() {
                                                 </td>
                                                 <td className="py-2.5 px-3">
                                                     <div className="flex items-center justify-end gap-1">
-                                                        <Button size="sm" icon={Briefcase} onClick={() => startAssignWizard(c)}>Asignar</Button>
+                                                        <Button size="sm" icon={Briefcase} disabled={!!c.assignedMission} title={ocupaPlaza(c)} onClick={() => startAssignWizard(c)}>Asignar</Button>
                                                         <IconButton icon={PhoneCall} title="Contactar" onClick={() => openContactModal(c)} />
                                                         <IconButton icon={Eye} title="Ver ficha" onClick={() => abrirFicha(c)} />
                                                     </div>
@@ -1145,7 +1161,7 @@ export default function CandidatosView() {
 
                                     <div className="flex items-center gap-2 pt-3 mt-auto border-t border-slate-100">
                                         <Button className="flex-1" icon={PhoneCall} onClick={() => openContactModal(c)}>Contactar</Button>
-                                        <Button className="flex-1" icon={Briefcase} onClick={() => startAssignWizard(c)}>Asignar</Button>
+                                        <Button className="flex-1" icon={Briefcase} disabled={!!c.assignedMission} title={ocupaPlaza(c)} onClick={() => startAssignWizard(c)}>Asignar</Button>
                                     </div>
                                 </div>
                             ))}
@@ -1269,7 +1285,7 @@ export default function CandidatosView() {
                                     <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                                         <div role="button" tabIndex={0} title="Ver el documento" onClick={() => { const doc = selectedCandidateForDetail.documents.find(x => x.type === 'DNI/NIE'); doc ? setDocVer(doc.id) : cambiarPestanaFicha('documentos'); }} className={`cursor-pointer hover:ring-2 hover:ring-indigo-200 p-3.5 rounded-xl border ${selectedCandidateForDetail.dniStatus === 'OK' ? 'bg-emerald-50/60 border-emerald-200' : 'bg-rose-50 border-rose-300'}`}>
                                             <div className="flex items-center justify-between mb-1">
-                                                <span className="text-xs font-semibold text-slate-700">Documento Identidad</span>
+                                                <span className="text-xs font-semibold text-slate-700">Documento de identidad</span>
                                                 {selectedCandidateForDetail.dniStatus === 'OK' ? (
                                                     <CheckCircle2 className="w-4 h-4 text-emerald-600" />
                                                 ) : (
@@ -1332,7 +1348,7 @@ export default function CandidatosView() {
 
                                     {/* Key Skills & Competencies */}
                                     <div className="bg-white border border-slate-200 rounded-xl p-4">
-                                        <h4 className="font-semibold text-slate-900 text-sm mb-2">Competencias y Certificados</h4>
+                                        <h4 className="font-semibold text-slate-900 text-sm mb-2">Competencias y certificados</h4>
                                         <div className="flex flex-wrap gap-1.5">
                                             {selectedCandidateForDetail.drivingLicenses.map((lic, i) => (
                                                 <span key={i} className="bg-amber-100 text-amber-900 font-semibold text-xs px-2.5 py-1 rounded-lg border border-amber-300 flex items-center gap-1">
@@ -1696,7 +1712,7 @@ export default function CandidatosView() {
                                 };
                                 return (
                                     <div className="space-y-4 text-xs">
-                                        <SectionTitle actions={<Button size="sm" icon={Briefcase} onClick={() => startAssignWizard(selectedCandidateForDetail)}>Asignar a una petición</Button>}>Candidaturas activas</SectionTitle>
+                                        <SectionTitle actions={<Button size="sm" icon={Briefcase} disabled={!!selectedCandidateForDetail.assignedMission} title={ocupaPlaza(selectedCandidateForDetail)} onClick={() => startAssignWizard(selectedCandidateForDetail)}>Asignar a una petición</Button>}>Candidaturas activas</SectionTitle>
                                         {activas.length ? <div className="space-y-2">{activas.map(tarjeta)}</div> : (
                                             <div className="bg-slate-50 border border-slate-200 rounded-xl p-5 text-center text-slate-500">No está en ninguna petición ahora mismo.</div>
                                         )}
@@ -1843,7 +1859,7 @@ export default function CandidatosView() {
                                                             <span className="flex items-center gap-1 text-[11px] text-slate-500"><MapPin className="w-3 h-3 text-slate-400" />{pet.workplace} · empieza el {fechaES(pet.startDate)}</span>
                                                         </span>
                                                         <span className="text-right">
-                                                            <Badge tone={libres ? 'success' : 'neutral'}>{libres} de {pos.plazasTotal} plazas libres</Badge>
+                                                            <Badge tone={libres ? 'success' : 'neutral'}>{libres} de {pos.plazasTotal} {pos.plazasTotal === 1 ? 'plaza libre' : 'plazas libres'}</Badge>
                                                             {ya && <span className="block mt-1 text-[11px] text-amber-700">Ya tiene una candidatura: {ya.estado.toLowerCase()}</span>}
                                                         </span>
                                                     </span>
@@ -1926,7 +1942,7 @@ export default function CandidatosView() {
                                                 {/* Summary card */}
                                                 <div className="bg-white text-slate-900 p-4 rounded-xl flex items-start justify-between text-xs border border-slate-200">
                                                     <div>
-                                                        <p className="text-indigo-600 font-semibold text-[10px]">Resumen de Asignación</p>
+                                                        <p className="text-indigo-600 font-semibold text-[10px]">Resumen de asignación</p>
                                                         <h4 className="text-base font-semibold text-slate-900 mt-0.5">
                                                             {wizardState.candidate?.name} {wizardState.candidate?.lastName}
                                                         </h4>
@@ -2084,7 +2100,7 @@ export default function CandidatosView() {
                                         const val = e.target.value;
                                         setContactTemplate(val);
                                         if (val === 'entrevista') {
-                                            setContactMessage(`Hola ${contactModalCandidate.name}, te contactamos de ETT Global para convocarte a una entrevista para vacante de logística en Basauri.`);
+                                            setContactMessage(`Hola ${contactModalCandidate.name}, te contactamos de ${nombreEtt} para convocarte a una entrevista para vacante de logística en Basauri.`);
                                         } else if (val === 'renovacionDoc') {
                                             setContactMessage(`Estimado/a ${contactModalCandidate.name}, te recordamos la necesidad de aportar documento de identidad renovado para mantener activas tus candidaturas en TramitNow ETT.`);
                                         } else if (val === 'ofertaUrgente') {
@@ -2094,7 +2110,7 @@ export default function CandidatosView() {
                                     className="w-full p-2 bg-white border border-slate-200 rounded-lg text-xs"
                                 >
                                     <option value="libre">Mensaje libre / Personalizado</option>
-                                    <option value="entrevista">Convocatoria a Entrevista Técnica</option>
+                                    <option value="entrevista">Convocatoria a entrevista técnica</option>
                                     <option value="renovacionDoc">Solicitud Renovación Documental / DNI</option>
                                     <option value="ofertaUrgente">Oferta Urgente Incorporación Inmediata</option>
                                 </select>
@@ -2218,7 +2234,7 @@ export default function CandidatosView() {
 
                                 <div className="grid grid-cols-2 gap-3">
                                     <div>
-                                        <label className="font-semibold text-slate-700 block mb-1">Categoría Principal</label>
+                                        <label className="font-semibold text-slate-700 block mb-1">Categoría principal</label>
                                         <select name="category" className="w-full p-2 border border-slate-200 rounded-lg text-xs">
                                             {[...new Set(catalogos.perfiles.map(p => p.grupo))].map(g => (
                                                 <optgroup key={g} label={g}>
@@ -2228,24 +2244,24 @@ export default function CandidatosView() {
                                         </select>
                                     </div>
                                     <div>
-                                        <label className="font-semibold text-slate-700 block mb-1">Años Experiencia</label>
+                                        <label className="font-semibold text-slate-700 block mb-1">Años de experiencia</label>
                                         <input name="experience" type="number" defaultValue="2" min="0" max="40" className="w-full p-2 border border-slate-200 rounded-lg text-xs" />
                                     </div>
                                 </div>
 
                                 <div>
-                                    <label className="font-semibold text-slate-700 block mb-1">Nº Seguridad Social (NSS)</label>
+                                    <label className="font-semibold text-slate-700 block mb-1">N.º de la Seguridad Social (NSS)</label>
                                     <input name="nss" type="text" placeholder="28/12345678/90 (Opcional en alta rápida)" className="w-full p-2 border border-slate-200 rounded-lg font-mono text-xs" />
                                 </div>
 
                                 <div className="pt-2 border-t border-slate-100 space-y-2">
                                     <label className="flex items-center gap-2 cursor-pointer font-medium text-slate-700">
-                                        <input name="hasForklift" type="checkbox" defaultChecked className="rounded text-indigo-600 focus:ring-indigo-500" />
-                                        <span>Dispone de Carnet de Carretillero UNE 58451</span>
+                                        <input name="hasForklift" type="checkbox" className="rounded text-indigo-600 focus:ring-indigo-500" />
+                                        <span>Tiene el carné de carretillero (UNE 58451)</span>
                                     </label>
                                     <label className="flex items-center gap-2 cursor-pointer font-semibold text-emerald-800">
-                                        <input name="rgpdAccept" type="checkbox" defaultChecked className="rounded text-emerald-600 focus:ring-indigo-500" />
-                                        <span>Acepta cláusula de tratamiento y cesión de datos RGPD ETT Global</span>
+                                        <input name="rgpdAccept" type="checkbox" className="rounded text-emerald-600 focus:ring-indigo-500" />
+                                        <span>Ha aceptado la cláusula de tratamiento y cesión de datos (RGPD) de {razonSocialEtt}</span>
                                     </label>
                                 </div>
                             </div>
@@ -2373,7 +2389,7 @@ export default function CandidatosView() {
                                 <>
                                     <p className="text-slate-700">Se enviará una comunicación por SMS/Email a los {selectedIds.length} candidatos seleccionados:</p>
                                     <textarea 
-                                        defaultValue="Hola, desde ETT Global te informamos de nuevas oportunidades de empleo en el sector logístico de Bizkaia. Responde a este mensaje para confirmar disponibilidad."
+                                        defaultValue={`Hola, desde ${nombreEtt} te informamos de nuevas oportunidades de empleo en el sector logístico de Bizkaia. Responde a este mensaje para confirmar disponibilidad.`}
                                         rows={3}
                                         className="w-full p-2.5 border border-slate-200 rounded-lg text-xs"
                                     />

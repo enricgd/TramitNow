@@ -9,7 +9,7 @@ import React, { useState, useEffect, useMemo, useRef } from 'react';
       Info, RefreshCw, SlidersHorizontal, BookOpen, FileSpreadsheet, GitBranch,
       UserCheck, ExternalLink, ShieldAlert, Award, EyeOff, List, SquareKanban, GripVertical, Archive, Upload, Paperclip
     } from 'lucide-react';
-import { Page, PageHeader, Card, KpiTile, Button, IconButton, Badge, SearchInput, Select, SelectConAlta, Segmented, Tabs, CAMPO, Modal, Drawer, Confirmar, Notice, EmptyState, CargandoPagina, ErrorCarga, numero, euros as importe, eurosHora, porcentaje, cantidad, fecha, fechaHora } from '../ui';
+import { Page, PageHeader, Card, KpiTile, Button, IconButton, Badge, SearchInput, Select, SelectConAlta, Segmented, Tabs, CAMPO, Modal, Drawer, Confirmar, Notice, EmptyState, CargandoPagina, ErrorCarga, numero, euros as importe, eurosHora, porcentaje, cantidad, fecha, fechaHora , hoyLocal, isoLocal, useAvisoSinGuardar } from '../ui';
 import { CLAVE_PRESUPUESTO_EMPRESA, recogerTraspaso } from './traspasos';
 import { usePresupuestos, economiaPuesto, conceptosNuevos, mensajeError } from './presupuestos/usePresupuestos';
 import { DEMO } from '../modo';
@@ -119,7 +119,7 @@ import { DEMO } from '../modo';
     function presupuestoVacio() {
       const id = 'Nuevo presupuesto';
       const hoy = new Date();
-      const iso = (d) => d.toISOString().slice(0, 10);
+      const iso = (d) => isoLocal(d);
       const validez = new Date(hoy); validez.setDate(validez.getDate() + 30);
       return {
         id,
@@ -162,7 +162,10 @@ import { DEMO } from '../modo';
     // ==========================================
     // COMPONENTE PRINCIPAL
     // ==========================================
-    export default function PresupuestosView() {
+    // Pestañas de la ficha de un presupuesto que se guardan en la URL
+const PESTANAS_URL = ['empresa', 'posiciones', 'condiciones', 'historial', 'documentos', 'auditoria'];
+
+export default function PresupuestosView() {
       const pres = usePresupuestos();
       if (pres.catalogos) usarCatalogos(pres.catalogos);
       // Estado de navegación
@@ -179,7 +182,7 @@ import { DEMO } from '../modo';
       const [conveniosExtra, setConveniosExtra] = useState([]);
 
       const estadoValidez = (fecha) => {
-        const dias = (new Date(fecha) - new Date(new Date().toISOString().slice(0, 10))) / 86400000;
+        const dias = (new Date(fecha) - new Date(hoyLocal())) / 86400000;
         return dias < 0 ? 'caducado' : dias <= 7 ? 'pronto' : 'vigente';
       };
       const hayFiltrosListado = busquedaPresupuestos || filtroEstado !== 'todos' || filtroComercial !== 'todos' || filtroValidez !== 'todas';
@@ -244,7 +247,7 @@ import { DEMO } from '../modo';
 
       const enviarAlCliente = async () => {
         setModalRevision(false);
-        ponerAbierto(await ejecutar(() => pres.enviar(presupuesto), `Propuesta enviada a ${datosActivos.emailContacto}.`));
+        ponerAbierto(await ejecutar(() => pres.enviar(presupuesto), `Propuesta marcada como enviada. La app no manda el correo: descárgala en «Vista previa» y envíasela${datosActivos.emailContacto ? ` a ${datosActivos.emailContacto}` : ' al cliente'}.`));
       };
 
       const abrirCrearPeticiones = () => {
@@ -351,7 +354,9 @@ import { DEMO } from '../modo';
           setHayCambiosSinGuardar(false);
         }
         setVistaActual('detalle');
-        setPestanaActiva('resumen');
+        // La pestaña viene en la URL (#/presupuestos/PRE-…/condiciones): así sobrevive a F5
+        const [, , codigoUrl, pestanaUrl] = window.location.hash.split('/');
+        setPestanaActiva(p && decodeURIComponent(codigoUrl || '') === p.id && PESTANAS_URL.includes(pestanaUrl) ? pestanaUrl : 'resumen');
       };
 
       // Documentos del presupuesto: se pueden eliminar y volver a generar
@@ -396,6 +401,7 @@ import { DEMO } from '../modo';
       // «Atrás» desde un presupuesto (#/presupuestos): vuelve al listado, salvo con cambios sin guardar
       const sinGuardarRef = useRef(false);
       sinGuardarRef.current = modoEdicion && hayCambiosSinGuardar;
+      useAvisoSinGuardar(modoEdicion && hayCambiosSinGuardar);
       useEffect(() => {
         const alCambiar = () => {
           if (!window.location.hash.startsWith('#/presupuestos')) return;
@@ -421,9 +427,13 @@ import { DEMO } from '../modo';
       // La URL sigue a lo que hay abierto (#/presupuestos/PRE-…), para enlazarlo y volver con «atrás»
       useEffect(() => {
         if (enlace || !window.location.hash.startsWith('#/presupuestos')) return;
-        const destino = vistaActual === 'detalle' && !esNuevo && presupuesto.id ? `#/presupuestos/${presupuesto.id}` : '#/presupuestos';
-        if (window.location.hash !== destino) window.history.pushState(null, '', destino);
-      }, [vistaActual, presupuesto.id, esNuevo]);
+        const base = vistaActual === 'detalle' && !esNuevo && presupuesto.id ? `#/presupuestos/${presupuesto.id}` : '#/presupuestos';
+        const destino = base !== '#/presupuestos' && pestanaActiva !== 'resumen' && PESTANAS_URL.includes(pestanaActiva) ? `${base}/${pestanaActiva}` : base;
+        if (window.location.hash === destino) return;
+        // Cambiar de pestaña no deja paso en el historial; abrir otro presupuesto, sí
+        if (window.location.hash.split('/').slice(0, 3).join('/') === base) window.history.replaceState(null, '', destino);
+        else window.history.pushState(null, '', destino);
+      }, [vistaActual, presupuesto.id, esNuevo, pestanaActiva]);
       const [estadoGuardado, setEstadoGuardado] = useState('guardado'); // 'guardado' | 'guardando' | 'incompleto' | 'revision' | 'error'
       
       // Paneles laterales (Drawers) y Modales
@@ -610,13 +620,13 @@ const orig = presupuesto;
 const edit = formularioPresupuesto;
 
 if (orig.titulo !== edit.titulo) diffs.push({ campo: 'Título del servicio', anterior: orig.titulo, nuevo: edit.titulo });
-if (orig.cliente !== edit.cliente) diffs.push({ campo: 'Empresa Cliente', anterior: orig.cliente, nuevo: edit.cliente });
+if (orig.cliente !== edit.cliente) diffs.push({ campo: 'Empresa cliente', anterior: orig.cliente, nuevo: edit.cliente });
 if (orig.contacto !== edit.contacto) diffs.push({ campo: 'Contacto destinatario', anterior: orig.contacto, nuevo: edit.contacto });
-if (orig.comercial !== edit.comercial) diffs.push({ campo: 'Responsable Comercial', anterior: orig.comercial, nuevo: edit.comercial });
-if (orig.fechaValidez !== edit.fechaValidez) diffs.push({ campo: 'Fecha de Validez', anterior: orig.fechaValidez, nuevo: edit.fechaValidez });
+if (orig.comercial !== edit.comercial) diffs.push({ campo: 'Comercial responsable', anterior: orig.comercial, nuevo: edit.comercial });
+if (orig.fechaValidez !== edit.fechaValidez) diffs.push({ campo: 'Fecha de validez', anterior: fecha(orig.fechaValidez), nuevo: fecha(edit.fechaValidez) });
 if (orig.modalidad !== edit.modalidad) diffs.push({ campo: 'Modalidad ETT', anterior: orig.modalidad, nuevo: edit.modalidad });
-if (orig.formaPago !== edit.formaPago) diffs.push({ campo: 'Forma de Pago', anterior: orig.formaPago, nuevo: edit.formaPago });
-if (orig.garantiaSustitucion !== edit.garantiaSustitucion) diffs.push({ campo: 'Garantía sustitución', anterior: orig.garantiaSustitucion, nuevo: edit.garantiaSustitucion });
+if (orig.formaPago !== edit.formaPago) diffs.push({ campo: 'Forma de pago', anterior: orig.formaPago, nuevo: edit.formaPago });
+if (orig.garantiaSustitucion !== edit.garantiaSustitucion) diffs.push({ campo: 'Garantía de sustitución', anterior: orig.garantiaSustitucion, nuevo: edit.garantiaSustitucion });
 
 // Diferencias en posiciones
 if (orig.posiciones.length !== edit.posiciones.length) {
@@ -872,6 +882,15 @@ if (confirm(`¿Deseas eliminar el concepto "${concepto?.nombre}"?`)) {
 
       // Cálculos globales agregados
       const datosActivos = modoEdicion ? formularioPresupuesto : presupuesto;
+      // Datos de la ETT (Mi ETT) para la propuesta al cliente: nombre, CIF y n.º de autorización.
+      const [ettPropuesta, setEttPropuesta] = useState(null);
+      const companyIdPropuesta = datosActivos?._companyId;
+      useEffect(() => {
+        if (!companyIdPropuesta) { setEttPropuesta(null); return; }
+        let vivo = true;
+        pres.datosEtt(companyIdPropuesta).then((d) => { if (vivo) setEttPropuesta(d); }, () => {});
+        return () => { vivo = false; };
+      }, [companyIdPropuesta]);
       const calculosPosiciones = useMemo(() => {
 return datosActivos.posiciones.map(pos => ({
   pos,
@@ -1033,7 +1052,7 @@ return datosActivos.posiciones.map(pos => ({
             ))}
           </ul>
           <div className="hidden md:block overflow-x-auto">
-            <table className="w-full text-left text-xs">
+            <table className="tabla-listado w-full text-left text-xs">
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-medium text-slate-500">
                   <th className="py-2 px-3 font-medium">Presupuesto</th>
@@ -1320,10 +1339,12 @@ return datosActivos.posiciones.map(pos => ({
 
                     <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-xs">
                       <span className="text-slate-500">Jornada 8h: <strong className="text-slate-800">{numero(eco.tarifaJornadaCalculada)} €/día</strong></span>
-                      {rolUsuario === 'direccion' && (
-                        <span className="text-emerald-700 font-semibold bg-emerald-50 px-2 py-0.5 rounded">
-                          Margen: +{eurosHora(eco.margenEuroHora)} ({porcentaje(eco.margenPorcentaje)})
+                      {rolUsuario === 'direccion' ? (
+                        <span className={`font-semibold px-2 py-0.5 rounded ${MARGEN_MINIMO != null && eco.tarifaPVP > 0 && eco.margenPorcentaje < MARGEN_MINIMO ? 'text-amber-800 bg-amber-50' : 'text-emerald-700 bg-emerald-50'}`} title={MARGEN_MINIMO != null && eco.margenPorcentaje < MARGEN_MINIMO ? `Por debajo del margen mínimo (${porcentaje(MARGEN_MINIMO)})` : undefined}>
+                          Margen: {eurosHora(eco.margenEuroHora)} ({porcentaje(eco.margenPorcentaje)}){MARGEN_MINIMO != null && eco.tarifaPVP > 0 && eco.margenPorcentaje < MARGEN_MINIMO ? ' · bajo el mínimo' : ''}
                         </span>
+                      ) : MARGEN_MINIMO != null && eco.tarifaPVP > 0 && eco.margenPorcentaje < MARGEN_MINIMO && (
+                        <span className="font-semibold px-2 py-0.5 rounded text-amber-800 bg-amber-50">Margen bajo el mínimo: necesitará aprobación</span>
                       )}
                     </div>
                   </div>
@@ -1449,7 +1470,7 @@ return datosActivos.posiciones.map(pos => ({
                     {/* Desglose de Parámetros Laborales */}
                     <div className="grid grid-cols-3 gap-2 py-3.5 text-xs border-b border-slate-100 bg-slate-50/50 rounded-lg p-2.5 my-3">
                       <div>
-                        <span className="text-slate-400 block text-[10px]">Salario Base Anual</span>
+                        <span className="text-slate-400 block text-[10px]">Salario base anual</span>
                         <span className="font-semibold text-slate-800">{importe(pos.salarioBaseAnual)}</span>
                       </div>
                       <div>
@@ -1488,7 +1509,7 @@ return datosActivos.posiciones.map(pos => ({
 
                   {/* Acciones de la posición */}
                   <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between">
-                    <span className="text-[11px] text-slate-400">ID: {pos.id}</span>
+                    <span />
                     <div className="flex items-center gap-1.5">
                       <button
                         onClick={() => handleDuplicarPosicion(pos)}
@@ -2054,7 +2075,7 @@ return datosActivos.posiciones.map(pos => ({
                   {pendiente ? 'Aprobación ya solicitada' : 'Pedir aprobación a dirección'}
                 </Button>
               ) : (
-                <Button variant="primary" icon={Send} onClick={enviarAlCliente}>Enviar al cliente</Button>
+                <Button variant="primary" icon={Send} onClick={enviarAlCliente} title="La app no manda el correo: queda anotado que se ha enviado">Marcar como enviada</Button>
               )}
             </div>
           </div>
@@ -2105,7 +2126,7 @@ return datosActivos.posiciones.map(pos => ({
         </>
       }
     >
-      <VistaPropuesta datos={datosActivos} />
+      <VistaPropuesta datos={datosActivos} ett={ettPropuesta} />
     </Modal>
   )}
 
@@ -2451,7 +2472,7 @@ return datosActivos.posiciones.map(pos => ({
 
             <div className="grid grid-cols-3 gap-2">
               <div>
-                <label className="text-[10px] text-slate-500 block mb-1">Pagas Anuales</label>
+                <label className="text-[10px] text-slate-500 block mb-1">Pagas anuales</label>
                 <input
                   type="number"
                   value={posicionEnEdicion.pagasAnuales}
@@ -2460,7 +2481,7 @@ return datosActivos.posiciones.map(pos => ({
                 />
               </div>
               <div>
-                <label className="text-[10px] text-slate-500 block mb-1">Horas Anuales</label>
+                <label className="text-[10px] text-slate-500 block mb-1">Horas anuales</label>
                 <input
                   type="number"
                   value={posicionEnEdicion.horasAnuales}
@@ -2624,7 +2645,7 @@ return datosActivos.posiciones.map(pos => ({
 
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1.5">
-              <label className="font-semibold text-slate-800 block">Tipo de Aplicación</label>
+              <label className="font-semibold text-slate-800 block">Tipo de aplicación</label>
               <select
                 value={conceptoEnEdicion.tipo}
                 disabled={conceptoEnEdicion.esObligatorioLegal}
@@ -2650,7 +2671,7 @@ return datosActivos.posiciones.map(pos => ({
           </div>
 
           <div className="space-y-1.5">
-            <label className="font-semibold text-slate-800 block">Base de Cálculo</label>
+            <label className="font-semibold text-slate-800 block">Base de cálculo</label>
             <select
               value={conceptoEnEdicion.baseCalculo}
               disabled={conceptoEnEdicion.esObligatorioLegal}
@@ -2738,8 +2759,8 @@ return datosActivos.posiciones.map(pos => ({
                 <thead className="bg-slate-50 font-semibold text-slate-700">
                   <tr>
                     <th className="px-4 py-2.5">Campo / Sección</th>
-                    <th className="px-4 py-2.5 text-rose-700">Valor Anterior</th>
-                    <th className="px-4 py-2.5 text-emerald-700">Nuevo Valor</th>
+                    <th className="px-4 py-2.5 text-rose-700">Valor anterior</th>
+                    <th className="px-4 py-2.5 text-emerald-700">Nuevo valor</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200 bg-white">
@@ -2909,6 +2930,8 @@ return datosActivos.posiciones.map(pos => ({
         ...eco.desgloseConceptos.map(c => ({ id: c.id, nombre: c.propio ? `${c.nombre} (propio del puesto)` : c.nombre, valor: c.importeHora, color: c.esLegal ? 'bg-amber-500' : 'bg-amber-300', interno: true })),
       ];
       const margenNegativo = eco.margenEuroHora < 0;
+      // Margen por debajo del mínimo de Mi ETT: se ve al editar, no solo al enviar (pedirá la aprobación de dirección)
+      const bajoMinimo = !margenNegativo && MARGEN_MINIMO != null && eco.tarifaPVP > 0 && eco.margenPorcentaje < MARGEN_MINIMO;
 
       return (
         <div className="space-y-3">
@@ -2953,8 +2976,11 @@ return datosActivos.posiciones.map(pos => ({
                         </span>
                       </td>
                       <td className={`py-0.5 text-right font-medium whitespace-nowrap ${margenNegativo ? 'text-rose-600' : 'text-emerald-700'}`}>{euros(eco.margenEuroHora)}</td>
-                      <td className={`py-0.5 pl-2 text-right text-[11px] ${margenNegativo ? 'text-rose-600' : 'text-emerald-700'}`}>{pct(eco.margenPorcentaje)}</td>
+                      <td className={`py-0.5 pl-2 text-right text-[11px] ${margenNegativo ? 'text-rose-600' : bajoMinimo ? 'text-amber-700 font-semibold' : 'text-emerald-700'}`}>{pct(eco.margenPorcentaje)}</td>
                     </tr>
+                    {bajoMinimo && (
+                      <tr><td colSpan={3} className="pt-0.5 text-[11px] text-amber-700">Por debajo del margen mínimo ({pct(MARGEN_MINIMO)}): para enviarlo hará falta la aprobación de dirección.</td></tr>
+                    )}
                     <tr className="border-t border-slate-200">
                       <td className="pt-1.5 pr-2 font-semibold text-slate-900">Tarifa al cliente</td>
                       <td className="pt-1.5 text-right font-semibold text-slate-900 whitespace-nowrap">{euros(t)}</td>
@@ -3577,7 +3603,7 @@ return datosActivos.posiciones.map(pos => ({
     // Comprobaciones antes de enviar. tipo: 'error' bloquea; 'aprobacion' necesita el visto bueno de dirección.
     function revisarPresupuesto(datos) {
       const { ecos } = totalesDe(datos);
-      const hoy = new Date().toISOString().slice(0, 10);
+      const hoy = hoyLocal();
       const bajoCoste = datos.posiciones.filter((p, i) => ecos[i].tarifaPVP > 0 && ecos[i].margenEuroHora < 0).map(p => p.nombre);
       const bajoMinimo = MARGEN_MINIMO == null ? [] : datos.posiciones.filter((p, i) => ecos[i].margenEuroHora >= 0 && ecos[i].margenPorcentaje < MARGEN_MINIMO).map(p => p.nombre);
       // Pagar por debajo del convenio de la empresa usuaria se bloquea siempre (art. 11 de la Ley 14/1994)
@@ -3597,7 +3623,7 @@ return datosActivos.posiciones.map(pos => ({
     }
 
     // La propuesta tal como la recibe el cliente: solo salario, tarifa, conceptos extra que se imprimen y condiciones
-    function VistaPropuesta({ datos }) {
+    function VistaPropuesta({ datos, ett }) {
       const { ecos } = totalesDe(datos);
       const etiqueta = (lista, id, custom) => CATALOGOS[lista]?.find(x => x.id === id)?.label || custom || '—';
       return (
@@ -3605,13 +3631,14 @@ return datosActivos.posiciones.map(pos => ({
           <div className="mx-auto max-w-2xl bg-white border border-slate-200 shadow-sm p-8 space-y-5 text-xs text-slate-700">
             <div className="flex items-start justify-between">
               <div>
-                <div className="text-sm font-semibold text-slate-900">ETT Global Servicios Temporales, S.L.</div>
+                <div className="text-sm font-semibold text-slate-900">{ett?.nombre || 'La ETT'}</div>
+                <div className="text-[11px] text-slate-500">{[ett?.cif && `CIF ${ett.cif}`, ett?.autorizacion ? `Autorización de ETT n.º ${ett.autorizacion}` : 'N.º de autorización sin indicar en Mi ETT'].filter(Boolean).join(' · ')}</div>
                 <div className="text-[11px] text-slate-500">Propuesta de servicios de puesta a disposición</div>
               </div>
               <div className="text-right text-[11px] text-slate-500">
                 <div className="font-mono text-slate-700">{datos.codigoVersion}</div>
                 <div>Emitida el {fecha(datos.fechaEmision)}</div>
-                <div>Válida hasta el {datos.fechaValidez || '—'}</div>
+                <div>Válida hasta el {fecha(datos.fechaValidez)}</div>
               </div>
             </div>
             <div className="rounded-lg bg-slate-50 p-3">

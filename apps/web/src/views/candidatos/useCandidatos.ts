@@ -68,7 +68,8 @@ function peticionVista(r: ServiceRequestSummary, detalle?: Awaited<ReturnType<Re
       rate: detalle?.conditions.collectiveAgreementName ?? '',
       requiredExperience: '',
       mandatoryRequirements: ['DNI/NIE en vigor', ...(detalle?.requiredLicenses ? [detalle.requiredLicenses] : [])],
-      plazasTotal: r.positionsCount,
+      // Las plazas que se cuentan son las mismas que se pintan (como en el listado de Peticiones)
+      plazasTotal: plazas.length,
       plazas,
     }],
   };

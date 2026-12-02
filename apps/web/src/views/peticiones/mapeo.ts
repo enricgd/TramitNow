@@ -2,6 +2,7 @@
 // diseñador). En la vista una petición se identifica por su código (`id`: «PET2026-00001»); el id de la API va en `_id`.
 import type { PreCpdStatus, RequestScheduleDay, RequestSource, ServiceRequest, ServiceRequestStatus, ServiceRequestSummary, StoredDocument } from '../../data';
 import { eurosHora } from '../../ui/formato';
+import { art8Issues } from '../../data/calculoExpedientes';
 
 export const ESTADOS: Record<ServiceRequestStatus, string> = {
   new: 'Nueva',
@@ -161,6 +162,37 @@ export function horarioVista(r: ServiceRequest) {
     guardado: true,
     ultimaModif: '',
   };
+}
+
+/**
+ * Comprobación de la jornada con los límites del Estatuto (art. 34 ET): 40 h por semana y 9 h ordinarias al día.
+ * El convenio puede fijar otra cosa (distribución irregular, más horas al día con descanso de 12 h), así que son
+ * avisos, no bloqueos. Mientras la API no devuelva los suyos, la web avisa con estos.
+ */
+export function avisosJornada(dias: { dia: string; laborable: boolean; horas?: number | string }[]): string[] {
+  const avisos: string[] = [];
+  const h = (d: { horas?: number | string }) => Number(d.horas || 0);
+  const semana = dias.reduce((acc, d) => acc + (d.laborable ? h(d) : 0), 0);
+  if (semana > 40) avisos.push(`${String(Math.round(semana * 100) / 100).replace('.', ',')} h por semana: el máximo legal es 40 (art. 34.1 ET).`);
+  const largos = dias.filter((d) => d.laborable && h(d) > 9);
+  if (largos.length) avisos.push(`Más de 9 h ordinarias al día (${largos.map((d) => d.dia.toLowerCase()).join(', ')}): solo si el convenio lo permite (art. 34.3 ET).`);
+  return avisos;
+}
+
+/** Lo que el art. 8 de la Ley 14/1994 bloquea en una petición (vacío si nada): el mismo cálculo que la API. */
+export function bloqueosArt8(p: {
+  clienteEsEtt?: boolean;
+  servicio?: { hazardousWork?: boolean } | null;
+  excepcionPeligroso?: unknown;
+  declaraciones?: { huelga?: { affirmative: boolean } | null; amortizacion?: { affirmative: boolean } | null } | null;
+}): string[] {
+  return art8Issues({
+    clientIsEtt: !!p.clienteEsEtt,
+    hazardousWork: !!p.servicio?.hazardousWork,
+    hazardousException: !!p.excepcionPeligroso,
+    strike: p.declaraciones?.huelga ?? null,
+    downsizedPositions: p.declaraciones?.amortizacion ?? null,
+  }, false).filter((i) => i.severity === 'blocked').map((i) => i.message);
 }
 
 type DiaVista = { dia: string; laborable: boolean; inicio: string; fin: string; descanso: number | string };
