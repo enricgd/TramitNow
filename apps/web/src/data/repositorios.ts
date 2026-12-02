@@ -423,9 +423,10 @@ export interface Repositories {
   /** Página pública de firma, sin sesión: todo por el token del enlace. */
   publicSignatures: {
     get(token: string): Promise<PublicSignature>;
-    verify(token: string, code: string): Promise<{ verified: boolean; attemptsLeft: number }>;
-    /** Tras verificar: URL firmada de 5 minutos. */
-    document(token: string): Promise<{ url: string; sha256: string; expiresIn: number; signed?: boolean }>;
+    /** Da el token de sesión de este navegador (la implementación de la API lo guarda y lo manda en las demás llamadas). */
+    verify(token: string, code: string): Promise<{ verified: boolean; attemptsLeft: number; sessionToken?: string; sessionExpiresAt?: string }>;
+    /** Tras verificar: URLs firmadas de 5 minutos, `url` para verlo en línea y `downloadUrl` para descargarlo. Para renovarlas, se vuelve a llamar. */
+    document(token: string): Promise<{ url: string; downloadUrl?: string; sha256: string; expiresIn: number; signed?: boolean }>;
     sign(token: string, data: { acceptedText: string; documentSha256: string }): Promise<PublicSignature>;
     reject(token: string, reason: string): Promise<PublicSignature | void>;
   };
@@ -449,6 +450,8 @@ export interface Repositories {
     useCases(): Promise<RequestUseCase[]>;
     /** Genera el PDF del CPD previo y lo guarda como documento (409 `cpd_incompleto`, 422 `salario_bajo_convenio`). */
     generatePreCpd(id: string): Promise<{ documentId: string; name: string }>;
+    /** Genera el CPD para firmar en la app (documento de tipo `request_cpd`, el único que admite la firma del CPD). */
+    generateCpd(id: string): Promise<{ documentId: string; name: string }>;
     /** Sin firma electrónica: el CPD previo se envía a mano y aquí se marca. */
     markPreCpdSent(id: string, data?: { sentTo?: string | null; notes?: string | null }): Promise<ServiceRequest>;
     markPreCpdReviewed(id: string): Promise<ServiceRequest>;

@@ -4,7 +4,7 @@
 //   2. Ver el documento, su resumen y aceptar el texto de aceptación.
 //   3. Firmar o rechazar con motivo.
 //   4. Confirmación, con la copia firmada si la API la da.
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { AlertTriangle, CheckCircle2, Clock, FileText, Lock, ShieldCheck, XCircle } from 'lucide-react';
 import { ApiError, repos, type PublicSignature } from '../data';
 import { DEMO } from '../modo';
@@ -59,7 +59,10 @@ export default function FirmaPublica({ token }: { token: string }) {
   const [error, setError] = useState<string | null>(null);
   const [cargando, setCargando] = useState(true);
   const [ultimos, setUltimos] = useState('');
-  const [doc, setDoc] = useState<{ url: string; sha256: string } | null>(null);
+  // Documento: URL para verlo en línea y huella. Las URLs caducan a los 5 minutos: se piden otra vez al hacer falta.
+  const [doc, setDoc] = useState<{ url: string; sha256: string; caduca: number } | null>(null);
+  const sRef = useRef<PublicSignature | null>(null);
+  sRef.current = s;
   const [leido, setLeido] = useState(false);
   const [rechazando, setRechazando] = useState(false);
   const [motivo, setMotivo] = useState('');
@@ -72,18 +75,65 @@ export default function FirmaPublica({ token }: { token: string }) {
   const cargar = () =>
     // Sin token (o con uno que no puede serlo): enlace no válido, sin llamar a la API
     !token ? Promise.resolve(setEstadoEnlace('no_valido')) : repos.publicSignatures.get(token).then(
-      (x) => { setS(x); setEstadoEnlace(null); },
+      (x) => { setS(x); setEstadoEnlace(null); return x; },
       (e) => { setEstadoEnlace(e instanceof ApiError ? (ESTADO_ERROR[e.code] ?? 'error') : 'error'); setError(mensaje(e)); },
     );
   useEffect(() => {
     document.title = 'Firma de documentos';
     cargar().finally(() => setCargando(false));
   }, [token]);
-  // Ya identificada: el documento (URL firmada de 5 minutos) y su huella
+  // Tras un error, se vuelve a pedir el estado: si la sesión de este navegador ha caducado (30 min), vuelta al paso 1
+  const revisarSesion = async (e: unknown) => {
+    const x = await cargar();
+    if (x && x.requiresVerification && !x.verified) {
+      setDoc(null);
+      setDocCargado(false);
+      setUltimos('');
+      setError('Ha pasado demasiado tiempo. Por seguridad, vuelve a escribir los 4 últimos caracteres de tu DNI o NIE.');
+      return true;
+    }
+    setError(mensaje(e));
+    return false;
+  };
+  const pedirDocumento = () => {
+    const actual = sRef.current;
+    if (!actual) return;
+    setDocCargado(false);
+    repos.publicSignatures.document(token).then(
+      (d) => setDoc({ url: d.url, sha256: d.sha256, caduca: Date.now() + (d.expiresIn || 300) * 1000 }),
+      (e) => { setDoc({ url: '', sha256: actual.documentSha256, caduca: 0 }); revisarSesion(e); },
+    );
+  };
+  // Ya identificada: el documento y su huella
   useEffect(() => {
     if (!s || s.signerStatus !== 'pending' || (s.requiresVerification && !s.verified)) return;
-    repos.publicSignatures.document(token).then((d) => setDoc({ url: d.url, sha256: d.sha256 }), () => setDoc({ url: '', sha256: s.documentSha256 }));
+    pedirDocumento();
   }, [s?.verified, s?.signerStatus]);
+  // F1: si el visor no ha llegado a cargar antes de que caduque la URL, se pide otra
+  useEffect(() => {
+    if (!doc?.url || docCargado || !doc.caduca) return;
+    const t = window.setTimeout(pedirDocumento, Math.max(5000, doc.caduca - Date.now() - 20000));
+    return () => window.clearTimeout(t);
+  }, [doc, docCargado]);
+  // F3: al caducar la sesión de este navegador, vuelta al paso 1
+  useEffect(() => {
+    if (!s?.sessionExpiresAt || !s.verified || s.signerStatus !== 'pending') return;
+    const t = window.setTimeout(() => revisarSesion(null), Math.max(1000, new Date(s.sessionExpiresAt).getTime() - Date.now() + 1000));
+    return () => window.clearTimeout(t);
+  }, [s?.sessionExpiresAt, s?.verified, s?.signerStatus]);
+  /** Abre el documento (o la copia firmada) para descargarlo, con una URL recién pedida. */
+  const abrirDescarga = () => {
+    // La ventana se abre al pulsar (si no, el navegador la bloquea) y se le pone la dirección al tenerla
+    const ventana = window.open('about:blank', '_blank');
+    repos.publicSignatures.document(token).then(
+      (d) => {
+        const url = d.downloadUrl || d.url;
+        if (url && ventana) ventana.location.href = url;
+        else { ventana?.close(); setError(DEMO ? 'En la demo no hay archivo.' : 'No se ha podido descargar.'); }
+      },
+      (e) => { ventana?.close(); revisarSesion(e); },
+    );
+  };
 
   const enviar = async (f: () => Promise<unknown>) => {
     setEnviando(true);
@@ -91,8 +141,9 @@ export default function FirmaPublica({ token }: { token: string }) {
     try {
       await f();
     } catch (e) {
-      if (e instanceof ApiError && ESTADO_ERROR[e.code]) setEstadoEnlace(ESTADO_ERROR[e.code]);
-      setError(mensaje(e));
+      if (e instanceof ApiError && ESTADO_ERROR[e.code]) { setEstadoEnlace(ESTADO_ERROR[e.code]); setError(mensaje(e)); }
+      else if (e instanceof ApiError && e.status === 409) await revisarSesion(e);
+      else setError(mensaje(e));
     } finally {
       setEnviando(false);
     }
@@ -102,8 +153,8 @@ export default function FirmaPublica({ token }: { token: string }) {
     const x = await repos.publicSignatures.sign(token, { acceptedText: s!.acceptanceText, documentSha256: doc?.sha256 || s!.documentSha256 });
     setS(x);
     setResultado('firmado');
-    // La copia firmada, si la API la da con el mismo enlace
-    repos.publicSignatures.document(token).then((d) => d.signed && d.url && setCopia(d.url), () => {});
+    // La copia firmada, si ya han firmado todos (se descarga con una URL recién pedida)
+    repos.publicSignatures.document(token).then((d) => d.signed && setCopia(d.downloadUrl || d.url), () => {});
   });
   const rechazar = () => enviar(async () => { await repos.publicSignatures.reject(token, motivo); setResultado('rechazado'); });
 
@@ -115,7 +166,7 @@ export default function FirmaPublica({ token }: { token: string }) {
       <Marco ett={ett}>
         <Aviso icono={CheckCircle2} tono="ok" titulo="Documento firmado">Gracias, {s?.signerName.split(' ')[0]}. Tu firma ha quedado guardada.</Aviso>
         {copia
-          ? <a href={copia} target="_blank" rel="noopener" className="block text-center rounded-xl bg-indigo-600 text-white px-5 py-4 text-lg font-semibold">Descargar mi copia firmada</a>
+          ? <Boton onClick={abrirDescarga}>Descargar mi copia firmada</Boton>
           : <p className="text-center text-slate-500">{DEMO ? 'En la demo no hay archivo: en real aquí se descarga la copia firmada.' : 'Cuando firmen todos, podrás descargar tu copia con este mismo enlace.'}</p>}
       </Marco>
     );
@@ -132,18 +183,7 @@ export default function FirmaPublica({ token }: { token: string }) {
       <Marco ett={ett}>
         <Aviso icono={CheckCircle2} tono="ok" titulo="Ya lo has firmado">{s.signedDocumentAvailable ? 'Ya han firmado todos: puedes descargar tu copia.' : 'Cuando firmen todos, podrás descargar aquí tu copia.'}</Aviso>
         {s.signedDocumentAvailable && (
-          <Boton
-            onClick={() => {
-              // La ventana se abre al pulsar (si no, el navegador la bloquea) y se le pone la dirección al tenerla
-              const ventana = window.open('about:blank', '_blank');
-              repos.publicSignatures.document(token).then(
-                (d) => { if (d.url && ventana) ventana.location.href = d.url; else { ventana?.close(); setError(DEMO ? 'En la demo no hay archivo.' : 'No se ha podido descargar.'); } },
-                (e) => { ventana?.close(); setError(mensaje(e)); },
-              );
-            }}
-          >
-            Descargar mi copia firmada
-          </Boton>
+          <Boton onClick={abrirDescarga}>Descargar mi copia firmada</Boton>
         )}
         <Fallo texto={error} />
       </Marco>
@@ -200,7 +240,8 @@ export default function FirmaPublica({ token }: { token: string }) {
       {doc?.url ? (
         <div className="space-y-2">
           <iframe src={doc.url} title="Documento" onLoad={() => setDocCargado(true)} className="w-full h-[60vh] rounded-xl border border-slate-200 bg-white" />
-          <a href={doc.url} target="_blank" rel="noopener" className="flex items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-5 py-3 font-medium"><FileText className="w-5 h-5" />Abrir o descargar el documento</a>
+          <button type="button" onClick={abrirDescarga} className="w-full flex items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-5 py-3 font-medium"><FileText className="w-5 h-5" />Abrir o descargar el documento</button>
+          {!docCargado && <button type="button" onClick={pedirDocumento} className="w-full text-sm text-indigo-700 underline">¿No se ve? Volver a cargarlo</button>}
         </div>
       ) : (
         <p className="rounded-xl border border-dashed border-slate-300 bg-white p-4 text-slate-500 text-sm">{!doc ? 'Cargando el documento…' : DEMO ? 'En la demo no hay PDF: en real aquí se ve el documento completo.' : 'El documento no se puede ver ahora mismo. Vuelve a abrir el enlace en un momento.'}</p>

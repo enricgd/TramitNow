@@ -152,9 +152,28 @@ export default function LaboralView() {
     };
     // Pedir la firma en la app: elegir el PDF (uno que ya esté o subirlo) y crear la solicitud
     const abrirPedirFirma = async (e, kind, contrato = null) => {
-        setAccion({ tipo: 'pedirFirma', e, kind, contrato, datos: { documentId: '', documentos: null }, archivos: {} });
-        const documentos = await lab.documentosParaFirmar(e, kind).catch(() => []);
-        setAccion(a => (a?.tipo === 'pedirFirma' ? { ...a, datos: { ...a.datos, documentos } } : a));
+        setAccion({ tipo: 'pedirFirma', e, kind, contrato, datos: { documentId: '', documentos: null, firmante: undefined }, archivos: {} });
+        const [documentos, firmante] = await Promise.all([
+            lab.documentosParaFirmar(e, kind).catch(() => []),
+            kind === 'cpd' ? lab.firmanteCpd(e).catch(() => undefined) : Promise.resolve(undefined),
+        ]);
+        // Con un solo CPD para firmar, ya elegido
+        setAccion(a => (a?.tipo === 'pedirFirma' ? { ...a, datos: { ...a.datos, documentos, firmante, documentId: kind === 'cpd' && documentos.length === 1 ? documentos[0].id : a.datos.documentId } } : a));
+    };
+    // F6: el CPD que se firma lo genera la app (mismo contenido y comprobaciones que el CPD previo)
+    const generarCpdParaFirmar = async () => {
+        const e = accion.e;
+        setGuardando(true);
+        try {
+            const d = await lab.generarCpd(e);
+            const documentos = await lab.documentosParaFirmar(e, 'cpd').catch(() => []);
+            setAccion(a => (a?.tipo === 'pedirFirma' ? { ...a, datos: { ...a.datos, documentos, documentId: d.documentId } } : a));
+            showToast(`CPD generado: ${d.name}`);
+        } catch (err) {
+            showToast(mensajeError(err), 'error');
+        } finally {
+            setGuardando(false);
+        }
     };
 
     const showToast = (texto, tipo = 'ok') => { setToast({ texto, tipo }); setTimeout(() => setToast(null), 4500); };
@@ -229,10 +248,12 @@ export default function LaboralView() {
                 nuevo = await lab.guardar(e, { ssRegistrationDate: datos.ssRegistrationDate }, archivos.ssRegistrationDocumentId ? { ssRegistrationDocumentId: { tipo: 'alta', archivo: archivos.ssRegistrationDocumentId } } : {});
             }
             if (tipo === 'anularFirma' || tipo === 'pedirFirma') {
+                let avisos = [];
                 const ok = await conFirmas(e, () => (tipo === 'anularFirma'
                     ? lab.anularFirma(accion.firma, datos.motivo)
-                    : lab.pedirFirma(e, accion.kind, { contractId: accion.contrato?.id, documentId: datos.documentId || undefined, archivo: archivos.pdf })),
+                    : lab.pedirFirma(e, accion.kind, { contractId: accion.contrato?.id, documentId: datos.documentId || undefined, archivo: archivos.pdf }).then(r => { avisos = r?.warnings || []; })),
                 tipo === 'anularFirma' ? 'Solicitud de firma anulada' : accion.kind === 'cpd' ? 'Solicitud creada: firma la ETT y después el cliente' : 'Solicitud creada: envía el enlace a la persona');
+                if (ok && avisos.length) showToast(`Solicitud creada. Aviso: ${avisos.join(' ')}`, 'error');
                 if (ok) setAccion(null);
                 return;
             }
@@ -548,6 +569,7 @@ export default function LaboralView() {
                                             </span>
                                         </div>
                                         {r.cancelReason && <div className="text-[11px] text-slate-500">Anulada: {r.cancelReason}</div>}
+                                        {r.status === 'pending' && (r.warnings || []).map(w => <div key={w} className="flex items-start gap-1 text-[11px] text-amber-700"><AlertTriangle className="w-3 h-3 mt-0.5 shrink-0" />{w}</div>)}
                                         {r.status === 'pending' && <div className="text-[11px] text-slate-400">Caduca el {fechaHora(r.expiresAt)}</div>}
                                         <ul className="space-y-1.5">
                                             {r.signers.map(f => (
@@ -765,7 +787,7 @@ export default function LaboralView() {
                             <Button variant="primary" icon={CheckCircle2} onClick={() => conFirmas(e, () => lab.anotarCopiado(accion.firmante), 'Envío anotado').then(ok => ok && setAccion(null))}>Ya lo he copiado</Button>
                         </> : <>
                             <Button onClick={() => setAccion(null)}>Cancelar</Button>
-                            <Button variant={conMotivo ? 'danger' : 'primary'} icon={conMotivo ? X : CheckCircle2} disabled={guardando || (conMotivo && !datos.motivo.trim()) || (tipo === 'pedirFirma' && !datos.documentId && !accion.archivos.pdf)} onClick={registrar}>{guardando ? 'Guardando…' : conMotivo ? 'Anular' : tipo === 'pedirFirma' ? 'Crear la solicitud' : 'Registrar'}</Button>
+                            <Button variant={conMotivo ? 'danger' : 'primary'} icon={conMotivo ? X : CheckCircle2} disabled={guardando || (conMotivo && !datos.motivo.trim()) || (tipo === 'pedirFirma' && !datos.documentId && !accion.archivos.pdf) || (tipo === 'pedirFirma' && accion.kind === 'cpd' && datos.firmante === null)} onClick={registrar}>{guardando ? 'Guardando…' : conMotivo ? 'Anular' : tipo === 'pedirFirma' ? 'Crear la solicitud' : 'Registrar'}</Button>
                         </>}
                     >
                         <div className="space-y-4 text-xs">
@@ -774,14 +796,17 @@ export default function LaboralView() {
                                 <input readOnly value={datos.url} onFocus={(ev) => ev.target.select()} autoFocus className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs font-mono" />
                             </>}
                             {tipo === 'pedirFirma' && <>
-                                <p className="text-slate-600">{accion.kind === 'cpd' ? 'Firma primero la ETT y después el contacto del cliente que firma los CPD (con un enlace, hasta que tenga cuenta).' : `Firma primero ${e.nombre.split(' ')[0]} (le llega un enlace por WhatsApp y confirma los 4 últimos de su DNI/NIE) y después la ETT.`} Al firmar todos, el paso queda hecho.</p>
-                                <Field label="PDF que se firma" hint={accion.kind === 'cpd' ? 'De los documentos de la petición.' : 'De los documentos del expediente.'}>
+                                <p className="text-slate-600">{accion.kind === 'cpd' ? `Firma primero la ETT y después ${datos.firmante ? datos.firmante : 'el contacto del cliente que firma los CPD'} (con un enlace, hasta que tenga cuenta).` : `Firma primero ${e.nombre.split(' ')[0]} (le llega un enlace por WhatsApp y confirma los 4 últimos de su DNI/NIE) y después la ETT.`} Al firmar todos, el paso queda hecho.</p>
+                                {accion.kind === 'cpd' && datos.firmante === null && <Notice tone="warning" icon={AlertTriangle}>La petición no tiene contacto del cliente que firme los CPD: elígelo en «Datos del servicio» de la petición.</Notice>}
+                                <Field label={accion.kind === 'cpd' ? 'CPD que se firma' : 'PDF que se firma'} hint={accion.kind === 'cpd' ? 'Solo los CPD generados para firmar (no el CPD previo).' : 'De los documentos del expediente.'}>
                                     <Select value={datos.documentId} onChange={(ev) => set('documentId', ev.target.value)}>
-                                        <option value="">{datos.documentos === null ? 'Cargando…' : datos.documentos.length ? 'Elige uno' : 'No hay documentos: súbelo abajo'}</option>
+                                        <option value="">{datos.documentos === null ? 'Cargando…' : datos.documentos.length ? 'Elige uno' : accion.kind === 'cpd' ? 'Aún no hay ninguno: genéralo abajo' : 'No hay documentos: súbelo abajo'}</option>
                                         {(datos.documentos || []).map(x => <option key={x.id} value={x.id}>{x.nombre} · {x.tipo}</option>)}
                                     </Select>
                                 </Field>
-                                <CampoArchivo label="O súbelo ahora (PDF)" onChange={archivo('pdf')} />
+                                {accion.kind === 'cpd'
+                                    ? <Button size="sm" icon={FileText} disabled={guardando} onClick={generarCpdParaFirmar}>{(datos.documentos || []).length ? 'Generar otro con los datos actuales' : 'Generar el CPD'}</Button>
+                                    : <CampoArchivo label="O súbelo ahora (PDF)" onChange={archivo('pdf')} />}
                                 <p className="text-[11px] text-slate-500">Una vez creada, el documento no se puede cambiar: si cambia, hay que anular la solicitud y crear otra.</p>
                             </>}
                             {tipo !== 'enlace' && tipo !== 'pedirFirma' && !conMotivo && (bloquea

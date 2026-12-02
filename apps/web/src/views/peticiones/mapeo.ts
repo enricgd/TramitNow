@@ -127,6 +127,7 @@ export function peticionVista(r: ServiceRequestSummary & Partial<ServiceRequest>
     declaraciones: { huelga: r.art8?.declarations.strike ?? null, amortizacion: r.art8?.declarations.downsizedPositions ?? null },
     excepcionPeligroso: r.art8?.hazardousException ?? null,
     clienteEsEtt: !!r.art8?.clientIsEtt,
+    controlJornada: r.scheduleCheck ?? null,
     evaluacionRiesgos: r.risksDocument ?? null,
     cpdFirmado: r.cpdSigned ?? null,
     // Datos del servicio, para la ventana «Datos del servicio» (en la forma de la API)
@@ -169,13 +170,14 @@ export function horarioVista(r: ServiceRequest) {
  * El convenio puede fijar otra cosa (distribución irregular, más horas al día con descanso de 12 h), así que son
  * avisos, no bloqueos. Mientras la API no devuelva los suyos, la web avisa con estos.
  */
-export function avisosJornada(dias: { dia: string; laborable: boolean; horas?: number | string }[]): string[] {
+export function avisosJornada(dias: { dia: string; laborable: boolean; horas?: number | string }[], limites = { dia: 9, semana: 40 }): string[] {
   const avisos: string[] = [];
   const h = (d: { horas?: number | string }) => Number(d.horas || 0);
   const semana = dias.reduce((acc, d) => acc + (d.laborable ? h(d) : 0), 0);
-  if (semana > 40) avisos.push(`${String(Math.round(semana * 100) / 100).replace('.', ',')} h por semana: el máximo legal es 40 (art. 34.1 ET).`);
-  const largos = dias.filter((d) => d.laborable && h(d) > 9);
-  if (largos.length) avisos.push(`Más de 9 h ordinarias al día (${largos.map((d) => d.dia.toLowerCase()).join(', ')}): solo si el convenio lo permite (art. 34.3 ET).`);
+  const n = (x: number) => String(Math.round(x * 100) / 100).replace('.', ',');
+  if (semana > limites.semana) avisos.push(`${n(semana)} h por semana: el máximo es ${n(limites.semana)} (art. 34.1 ET o convenio).`);
+  const largos = dias.filter((d) => d.laborable && h(d) > limites.dia);
+  if (largos.length) avisos.push(`Más de ${n(limites.dia)} h ordinarias al día (${largos.map((d) => d.dia.toLowerCase()).join(', ')}): solo si el convenio lo permite (art. 34.3 ET).`);
   return avisos;
 }
 

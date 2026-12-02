@@ -38,7 +38,6 @@ import { DEMO } from '../modo';
 { id: 'pico_produccion', label: 'Picos de producción / circunstancial (art. 15.2 ET)' },
 { id: 'sustitucion_it', label: 'Sustitución de persona trabajadora (IT / excedencia / maternidad)' },
 { id: 'servicio_continuado', label: 'Servicio continuado con retainer mensual' },
-{ id: 'master_vendor', label: 'Modelo On-Site / master vendor ETT' },
 { id: 'otro', label: 'Otro / Personalizado...' }
       ],
       // Formas de pago: tabla maestra de la ETT (usePresupuestos).
@@ -66,7 +65,6 @@ import { DEMO } from '../modo';
       ],
       tiposIva: [
 { id: '21', label: '21% (IVA general Península y Baleares)' },
-{ id: '10', label: '10% (IVA reducido aplicable)' },
 { id: '7', label: '7% (IGIC Canarias general)' },
 { id: '0_exento', label: '0% (exento / inversión de sujeto pasivo / intracomunitario)' },
 { id: 'otro', label: 'Otro / Personalizado...' }
@@ -1735,6 +1733,8 @@ return datosActivos.posiciones.map(pos => ({
                       onChange={(e) => handleActualizarCampoPresupuesto('formaPago', e.target.value)}
                       className="w-full text-xs bg-white border border-slate-200 rounded-lg px-3 py-2 font-medium"
                     >
+                      {/* Sin opción vacía, el navegador enseñaba la primera aunque no se guardara nada (QA B1) */}
+                      <option value="">Sin indicar</option>
                       {CATALOGOS.formasPago.map(f => (
                         <option key={f.id} value={f.id}>{f.label}</option>
                       ))}
@@ -1773,6 +1773,7 @@ return datosActivos.posiciones.map(pos => ({
                       onChange={(e) => handleActualizarCampoPresupuesto('garantiaSustitucion', e.target.value)}
                       className="w-full text-xs bg-white border border-slate-200 rounded-lg px-3 py-2 font-medium"
                     >
+                      <option value="">Sin indicar</option>
                       {CATALOGOS.garantiasSustitucion.map(g => (
                         <option key={g.id} value={g.id}>{g.label}</option>
                       ))}
@@ -1811,6 +1812,7 @@ return datosActivos.posiciones.map(pos => ({
                       onChange={(e) => handleActualizarCampoPresupuesto('modalidad', e.target.value)}
                       className="w-full text-xs bg-white border border-slate-200 rounded-lg px-3 py-2 font-medium"
                     >
+                      <option value="">Sin indicar</option>
                       {CATALOGOS.modalidades.map(m => (
                         <option key={m.id} value={m.id}>{m.label}</option>
                       ))}
@@ -1863,6 +1865,8 @@ return datosActivos.posiciones.map(pos => ({
                         {CATALOGOS.tiposIva.map(iv => (
                           <option key={iv.id} value={iv.id}>{iv.label}</option>
                         ))}
+                        {/* Un tipo que ya no se ofrece (presupuestos antiguos): se ve tal cual hasta que se cambie */}
+                        {formularioPresupuesto.iva && !CATALOGOS.tiposIva.some(iv => iv.id === formularioPresupuesto.iva) && <option value={formularioPresupuesto.iva}>{formularioPresupuesto.iva} % (ya no se ofrece)</option>}
                       </select>
                     </div>
                   </div>
@@ -2103,8 +2107,8 @@ return datosActivos.posiciones.map(pos => ({
         {errores.length === 0 && !necesitaAprobacion && (
           <div className="mt-4">
             <Notice tone="success" icon={CheckCircle2}>
-              Todo correcto. Se enviará la propuesta a <strong>{datosActivos.emailContacto}</strong> y el presupuesto quedará cerrado:
-              para cambiarlo habrá que crear una versión nueva.
+              {items.some(i => !i.ok && i.tipo === 'aviso') ? 'Se puede enviar, pero revisa los avisos.' : 'Todo correcto.'} Al marcarla como enviada, el presupuesto queda cerrado
+              (para cambiarlo habrá que crear una versión nueva). La app no manda el correo: envía tú la propuesta a <strong>{datosActivos.emailContacto}</strong>.
             </Notice>
           </div>
         )}

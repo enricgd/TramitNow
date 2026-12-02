@@ -9,7 +9,7 @@ const BASE = import.meta.env.VITE_API_URL ?? '';
 
 type Query = Record<string, string | number | boolean | undefined>;
 
-async function request<T>(method: string, path: string, options: { query?: Query; body?: unknown } = {}): Promise<T> {
+async function request<T>(method: string, path: string, options: { query?: Query; body?: unknown; headers?: Record<string, string> } = {}): Promise<T> {
   const url = new URL(BASE + '/v1' + path, window.location.origin);
   for (const [key, value] of Object.entries(options.query ?? {})) {
     if (value !== undefined) url.searchParams.set(key, String(value));
@@ -19,6 +19,7 @@ async function request<T>(method: string, path: string, options: { query?: Query
   const headers: Record<string, string> = {};
   if (data.session) headers.Authorization = `Bearer ${data.session.access_token}`;
   if (options.body !== undefined) headers['Content-Type'] = 'application/json';
+  Object.assign(headers, options.headers);
 
   let res: Response;
   try {
@@ -41,6 +42,27 @@ const notAvailable = (): Promise<never> =>
   Promise.reject(new ApiError(501, 'no_disponible', 'Disponible próximamente: aún no está en la API'));
 
 const get = <T>(path: string, query?: Query) => request<T>('GET', path, { query });
+
+// Firma con enlace (F3): la identificación vale solo en el navegador que puso el código. /verify da un token de sesión
+// (30 min) que se guarda en sessionStorage (se borra al cerrar la pestaña, nunca en localStorage) y se manda en la
+// cabecera X-Signature-Session en las demás llamadas públicas.
+const claveSesionFirma = (token: string) => `tramitnow.firma.${token}`;
+const sesionFirma = (token: string): Record<string, string> => {
+  try {
+    const v = sessionStorage.getItem(claveSesionFirma(token));
+    return v ? { 'X-Signature-Session': v } : {};
+  } catch {
+    return {};
+  }
+};
+const guardarSesionFirma = (token: string, sesion: string | undefined) => {
+  try {
+    if (sesion) sessionStorage.setItem(claveSesionFirma(token), sesion);
+  } catch {
+    /* sin almacenamiento: habrá que volver a poner el código al recargar */
+  }
+};
+const publica = (token: string) => `/public/signatures/${encodeURIComponent(token)}`;
 const unwrap = <T>(p: Promise<{ data: T }>) => p.then((r) => r.data);
 
 /** Listar, ver, crear, editar y dar de baja: el patrón de las rutas de apps/api/src/lib/crud.ts. */
@@ -242,11 +264,13 @@ export function apiRepositories(): Repositories {
       signEtt: (signerId, body) => request('POST', `/signature-signers/${signerId}/sign`, { body }),
     },
     publicSignatures: {
-      get: (token) => get(`/public/signatures/${encodeURIComponent(token)}`),
-      verify: (token, code) => request('POST', `/public/signatures/${encodeURIComponent(token)}/verify`, { body: { code } }),
-      document: (token) => get(`/public/signatures/${encodeURIComponent(token)}/document`),
-      sign: (token, body) => request('POST', `/public/signatures/${encodeURIComponent(token)}/sign`, { body }),
-      reject: (token, reason) => request('POST', `/public/signatures/${encodeURIComponent(token)}/reject`, { body: { reason } }),
+      get: (token) => request('GET', publica(token), { headers: sesionFirma(token) }),
+      verify: (token, code) =>
+        request<{ verified: boolean; attemptsLeft: number; sessionToken?: string; sessionExpiresAt?: string }>('POST', `${publica(token)}/verify`, { body: { code } })
+          .then((r) => (guardarSesionFirma(token, r.sessionToken), r)),
+      document: (token) => request('GET', `${publica(token)}/document`, { headers: sesionFirma(token) }),
+      sign: (token, body) => request('POST', `${publica(token)}/sign`, { body, headers: sesionFirma(token) }),
+      reject: (token, reason) => request('POST', `${publica(token)}/reject`, { body: { reason }, headers: sesionFirma(token) }),
     },
     hiringFiles: {
       list: (query) => get('/hiring-files', query),
@@ -268,6 +292,7 @@ export function apiRepositories(): Repositories {
       // El contrato no dice si va en { data }: se aceptan las dos formas.
       useCases: () => get<RequestUseCase[] | { data: RequestUseCase[] }>('/request-use-cases').then((r) => (Array.isArray(r) ? r : r.data)),
       generatePreCpd: (id) => request('POST', `/requests/${id}/pre-cpd`),
+      generateCpd: (id) => request('POST', `/requests/${id}/cpd`),
       markPreCpdSent: (id, body = {}) => request('POST', `/requests/${id}/pre-cpd/sent`, { body }),
       markPreCpdReviewed: (id) => request('POST', `/requests/${id}/pre-cpd/reviewed`),
       declare: (id, body) => request('POST', `/requests/${id}/declarations`, { body }),

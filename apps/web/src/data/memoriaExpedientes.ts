@@ -258,6 +258,8 @@ export function memoryHiringFileRepositories(): Pick<Repositories, 'hiringFiles'
           cancelled: 0,
           missingByStep: Object.fromEntries(['documentation', 'cpd', 'contract', 'prl', 'ss_registration'].map((s) => [s, base.filter((f) => f.steps.find((x) => x.id === s)?.state !== 'done').length])) as HiringFileFacets['missingByStep'],
           startingSoonNotReady: base.filter((f) => !f.ready && dias(f.startDate) <= 7).length,
+          // Solo el CPD sin firmar (sin las declaraciones del art. 8), como la API
+          cpdUnsigned: base.filter((f) => f.steps.find((x) => x.id === 'cpd')?.issues.some((i) => ['cpd_not_signed', 'cpd_signature_pending'].includes(i.code))).length,
         };
         const lista = base
           .filter((f) => (!q.state || q.state === 'all' ? true : q.state === 'complete' ? f.complete : f.state === q.state))

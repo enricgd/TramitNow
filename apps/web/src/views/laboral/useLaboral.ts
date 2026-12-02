@@ -165,17 +165,25 @@ export function useLaboral() {
   /** Ficha de una solicitud, con sus evidencias. */
   const evidencias = useCallback((r: SignatureRequest) => repos.signatures.get(r.id).then((x) => x.evidence ?? []), []);
   /** Documentos que se pueden mandar a firmar: los del expediente (contrato) o los de la petición (CPD). */
+  // El CPD solo se firma sobre el documento generado por la app (tipo `request_cpd`): no sobre el CPD previo ni otros.
+  const tipoCpd = tipos.data?.find((t) => t.code === 'request_cpd')?.id;
   const documentosParaFirmar = useCallback(async (e: ExpedienteVista, kind: 'contrato' | 'cpd') => {
     const p = await repos.documents.list(kind === 'contrato' ? { entityType: 'hiring_file', entityId: e.id, limit: 100 } : { entityType: 'request', entityId: e._requestId, limit: 100 });
-    return p.data.filter((d) => !d.deletedAt).map((d) => ({ id: d.id, nombre: d.name, tipo: d.typeName }));
-  }, []);
+    return p.data
+      .filter((d) => !d.deletedAt && (kind === 'contrato' || (tipoCpd ? d.typeId === tipoCpd : d.typeName.startsWith('Contrato de puesta a disposición (CPD) para firmar'))))
+      .map((d) => ({ id: d.id, nombre: d.name, tipo: d.typeName }));
+  }, [tipoCpd]);
+  /** Genera el CPD para firmar (mismo contenido y comprobaciones que el CPD previo) y devuelve su documento. */
+  const generarCpd = useCallback((e: ExpedienteVista) => repos.requests.generateCpd(e._requestId), []);
+  /** Contacto del cliente que firma los CPD de la petición (para decir a quién le llega el enlace). */
+  const firmanteCpd = useCallback((e: ExpedienteVista) => repos.requests.get(e._requestId).then((p) => (p.clientSignerContactId ? p.clientSignerContactName ?? 'el contacto firmante' : null)), []);
   /**
    * Pide la firma: del contrato (la persona y después la ETT) o del CPD (la ETT y después el contacto del cliente que
    * firma los CPD). `archivo`: el PDF, si se sube ahora (si no, `documentId` de uno que ya está).
    */
   const pedirFirma = useCallback(async (e: ExpedienteVista, kind: 'contrato' | 'cpd', d: { contractId?: string; documentId?: string; archivo?: File | null }) => {
     let documentId = d.documentId;
-    if (d.archivo) documentId = await subir(kind === 'contrato' ? 'contrato' : 'cpd', kind === 'contrato' ? 'hiring_file' : 'request', kind === 'contrato' ? e.id : e._requestId, d.archivo);
+    if (d.archivo && kind === 'contrato') documentId = await subir('contrato', 'hiring_file', e.id, d.archivo);
     if (!documentId) throw new ApiError(400, 'validacion', 'Elige o sube el PDF que hay que firmar');
     if (kind === 'contrato') {
       return repos.signatures.create({ documentId, kind: 'employment_contract', employmentContractId: d.contractId, ordered: true, signers: [{ role: 'worker' }, { role: 'ett' }] });
@@ -236,7 +244,7 @@ export function useLaboral() {
     todos: todosVista,
     peticiones,
     filtrar,
-    facetas: f ? { total: f.total, listos: f.ready, pendientes: f.pending, bloqueados: f.blocked, completos: f.complete, empiezanPronto: f.startingSoonNotReady, sinCpd: f.missingByStep.cpd } : null,
+    facetas: f ? { total: f.total, listos: f.ready, pendientes: f.pending, bloqueados: f.blocked, completos: f.complete, empiezanPronto: f.startingSoonNotReady, sinCpd: f.cpdUnsigned ?? f.missingByStep.cpd } : null,
     claves: claves.data ?? [],
     abrirPeticion,
     peticionDetalle,
@@ -245,6 +253,8 @@ export function useLaboral() {
     guardarContrato,
     anularContrato,
     registrarCpdFirmado,
+    generarCpd,
+    firmanteCpd,
     verDocumento,
     firmasDe,
     porFirmar: porFirmar.data ?? [],

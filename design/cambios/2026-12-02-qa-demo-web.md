@@ -75,6 +75,33 @@ procede.
 - Tablas a 1040 px: la columna de acciones queda fija a la derecha (clase `tabla-listado` en `index.css`), y las
   columnas secundarias se ocultan por debajo de 1280 px.
 
+### Con el backend del QA (76029f3)
+
+- Página pública:
+  - la identificación vale solo en el navegador que puso el código. El token de sesión va en `sessionStorage` y en la cabecera
+    `X-Signature-Session`;
+  - si caduca (30 min) o falta, vuelve al paso 1 con «Ha pasado demasiado tiempo. Por seguridad, vuelve a escribir los 4
+    últimos caracteres…»;
+  - el visor usa la URL para verlo en línea, sin descarga. «Abrir o descargar el documento» pide una URL nueva en cada
+    pulsación;
+  - si el visor no ha cargado antes de que caduque la URL, se pide otra; también hay «¿No se ve? Volver a cargarlo».
+- «Pedir la firma del CPD»:
+  - solo ofrece CPD generados para firmar (tipo `request_cpd`, nunca el CPD previo) y no deja subir un PDF;
+  - con el botón **«Generar el CPD»**, se genera y queda elegido;
+  - dice a qué contacto le llega el enlace y no deja crear la solicitud si la petición no tiene contacto firmante;
+  - los avisos del periodo (`warnings`) salen al crearla y en la solicitud pendiente.
+- KPI «CPD sin firmar»: solo el CPD (`facets.cpdUnsigned`), sin las declaraciones del art. 8.
+- Jornada: con el horario guardado, los avisos de la API (límites de Mi ETT). Mientras se edita, el mismo cálculo en la
+  web.
+- Revisión del presupuesto:
+  - los avisos (`warning`, p. ej. el SMI) solo avisan: no piden aprobación;
+  - el texto final dice que la app no manda el correo.
+- Condiciones del presupuesto (B1):
+  - forma de pago, garantía y modalidad tienen la opción «Sin indicar». Antes, con el valor vacío, el navegador enseñaba la
+    primera opción y no se guardaba nada;
+  - fuera el IVA del 10 % y la modalidad «On-Site / master vendor». Un presupuesto antiguo los enseña tal cual («ya no se
+    ofrece» o como modalidad propia).
+
 ## Pendiente
 
 - Facturación sigue siendo maqueta con los datos fijos de la ETT de ejemplo (`FacturacionView.jsx`, constante `ETT`).

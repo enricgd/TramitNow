@@ -315,7 +315,8 @@ export function usePresupuestos() {
     const r = await repos.quoteVersions.review(v._versionId);
     return r.checks.map((c) => ({
       ok: c.ok,
-      tipo: c.kind === 'error' ? 'error' : 'aprobacion',
+      // warning (p. ej. salario bajo el SMI): solo avisa; no impide enviar ni pide aprobación
+      tipo: c.kind === 'error' ? 'error' : c.kind === 'warning' ? 'aviso' : 'aprobacion',
       texto: c.message,
       pestana: c.path.startsWith('positions') ? 'posiciones' : 'empresa',
     }));

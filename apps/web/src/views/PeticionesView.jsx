@@ -476,7 +476,13 @@ export default function PeticionesView() {
         return currentSchedule.dias.reduce((acc, d) => acc + (d.laborable ? Number(d.horas || 0) : 0), 0);
     }, [currentSchedule]);
     // Avisos de la jornada (40 h por semana, 9 h al día): sustituyen al antiguo «Cumple convenio laboral» fijo
-    const avisosHorario = useMemo(() => (currentSchedule?.dias ? avisosJornada(currentSchedule.dias) : []), [currentSchedule]);
+    // Con el horario guardado, los de la API (límites de Mi ETT); mientras se edita, el mismo cálculo en la web.
+    const controlJornada = peticion?.controlJornada;
+    const limitesJornada = { dia: controlJornada?.maxDailyHours ?? 9, semana: controlJornada?.maxWeeklyHours ?? 40 };
+    const avisosHorario = useMemo(() => {
+        if (controlJornada && currentSchedule?.guardado && !horarioChangesUnsaved) return controlJornada.issues.map(i => i.message);
+        return currentSchedule?.dias ? avisosJornada(currentSchedule.dias, limitesJornada) : [];
+    }, [currentSchedule, controlJornada, horarioChangesUnsaved]);
 
     // La petición como "posición" única, para las partes que trabajan con plazas y horario
     const posActual = useMemo(() => ({ ...peticion, incorporados: cubiertasDe(plazas[peticion.id]) }), [peticion, plazas]);
@@ -1560,7 +1566,7 @@ export default function PeticionesView() {
                                             {avisosHorario.length ? (
                                                 <div className="text-[11px] text-amber-700 font-medium space-y-0.5">{avisosHorario.map((a) => <div key={a}>{a}</div>)}</div>
                                             ) : (
-                                                <div className="text-[11px] text-slate-500">Dentro de 40 h por semana y 9 h al día. Revisa lo que diga el convenio.</div>
+                                                <div className="text-[11px] text-slate-500">Dentro de {cantidad(limitesJornada.semana)} h por semana y {cantidad(limitesJornada.dia)} h al día. Revisa lo que diga el convenio.</div>
                                             )}
                                         </div>
                                         <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-200/80">
