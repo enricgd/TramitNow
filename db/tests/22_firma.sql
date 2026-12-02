@@ -1,6 +1,6 @@
 -- Firma simple: permisos de serie, la huella y el documento no cambian, evidencias que solo se añaden (ni la API ni
 -- postgres las cambian), firmantes que solo cambian las funciones, verificación con intentos y aislamiento. Inventado.
-select plan(18);
+select plan(21);
 
 select results_eq(
   $$ select r.code::text, rp.permission_code::text from public.role_permissions rp join public.roles r on r.id = rp.role_id
@@ -31,7 +31,7 @@ insert into public.requests (id, tenant_id, company_id, branch_id, code, client_
 alter table public.requests enable trigger trg_requests_before_write;
 insert into public.documents (id, tenant_id, entity_type, entity_id, type_id, name, storage_path, mime_type, size_bytes) values
   ('8c000000-0000-0000-0000-0000000000f1', '10000000-0000-0000-0000-00000000000a', 'request', '87000000-0000-0000-0000-0000000000f1',
-   (select id from public.catalog_items where tenant_id = '10000000-0000-0000-0000-00000000000a' and code = 'request_cpd_signed'),
+   (select id from public.catalog_items where tenant_id = '10000000-0000-0000-0000-00000000000a' and code = 'request_cpd'),
    'CPD.pdf', '10000000-0000-0000-0000-00000000000a/request/87000000-0000-0000-0000-0000000000f1/cpd.pdf', 'application/pdf', 100);
 
 -- Selección no crea solicitudes de firma.
@@ -83,6 +83,12 @@ select is((private.signature_public_verify(repeat('c', 64), '1234S', null, null)
           'cinco caracteres no valen: son los 4 últimos');
 select is((private.signature_public_verify(repeat('c', 64), '234s', null, null) ->> 'result'), 'ok',
           'los 4 últimos del documento del contacto (sin distinguir mayúsculas)');
+select ok(private.signature_public_start_session(repeat('c', 64), repeat('e', 64)) > now(), 'al verificar se abre la sesión del navegador');
+select is((private.signature_public_session(repeat('c', 64), repeat('f', 64)) ->> 'valid')::boolean, false,
+          'otro navegador con el mismo enlace no está identificado');
+select throws_ok(
+  $$ select private.signature_public_decide(repeat('c', 64), repeat('e', 64), true, 'He leído y firmo', repeat('a', 64), null, null, null) $$,
+  'TN409', 'Abre el documento antes de firmarlo', 'sin abrir el documento en esa sesión no se firma');
 select is(private.signature_public_context(repeat('d', 64)), null, 'un token que no existe no da nada');
 select is((select count(*)::int from public.signature_requests), 0, 'sin sesión no se leen las tablas');
 reset role;

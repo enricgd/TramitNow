@@ -161,6 +161,7 @@ const SignatureRequestSchema = z
     cancelReason: z.string().nullable(),
     signers: z.array(SignerSchema),
     evidence: z.array(EvidenceSchema).optional().openapi({ description: 'Solo en GET /v1/signature-requests/{id}' }),
+    warnings: z.array(z.string()).openapi({ description: 'Avisos (CPD: periodo de la petición que no cubre el inicio de algún expediente o ya pasado)' }),
   })
   .openapi('SignatureRequest');
 type SignatureRequestOut = z.infer<typeof SignatureRequestSchema>;
@@ -242,8 +243,28 @@ async function loadRequests(tx: Tx, tenantId: string, where: unknown, withEviden
         order by e.id
       `
     : [];
+  // CPD: el periodo de la petición tiene que cubrir el inicio de sus expedientes (F6).
+  const periods = await tx<{ id: string; startDate: string | null; endDate: string | null; outside: string[] | null }[]>`
+    select s.id, to_char(q.start_date, 'YYYY-MM-DD') as start_date, to_char(q.end_date, 'YYYY-MM-DD') as end_date,
+           (select array_agg(trim(c.first_name || ' ' || coalesce(c.last_name, '')) || ' (' || to_char(f.start_date, 'DD/MM/YYYY') || ')')
+            from public.hiring_files f join public.candidates c on c.tenant_id = f.tenant_id and c.id = f.candidate_id
+            where f.tenant_id = s.tenant_id and f.request_id = s.request_id and f.status = 'open' and f.start_date is not null
+              and (f.start_date < q.start_date or f.start_date > q.end_date)) as outside
+    from public.signature_requests s join public.requests q on q.tenant_id = s.tenant_id and q.id = s.request_id
+    where s.tenant_id = ${tenantId} and s.kind = 'cpd' and s.id in ${tx(ids.map((x) => x.id))}
+  `;
+  const fmt = (iso: string) => iso.split('-').reverse().join('/');
+  const warningsOf = (r: { id: string; status: string }) => {
+    const p = periods.find((x) => x.id === r.id);
+    if (!p || r.status !== 'pending') return [];
+    const out: string[] = [];
+    if (p.endDate && p.endDate < new Date().toISOString().slice(0, 10)) out.push(`El periodo de la petición terminó el ${fmt(p.endDate)}`);
+    if (p.outside?.length) out.push(`El periodo de la petición no cubre el inicio de: ${p.outside.join(', ')}`);
+    return out;
+  };
   return rows.map((r) => ({
     ...r,
+    warnings: warningsOf(r),
     signers: signers.filter((g) => g.signatureRequestId === r.id).map(({ signatureRequestId: _, ...g }) => g),
     ...(withEvidence ? { evidence: evidence.filter((e) => e.signatureRequestId === r.id).map(({ signatureRequestId: _, ...e }) => e) } : {}),
   }));
@@ -561,7 +582,7 @@ export const signatures = createRouter()
 // ---------------------------------------------------------------------------
 // Rutas públicas (sin sesión)
 // ---------------------------------------------------------------------------
-const TokenParams = z.object({ token: z.string().min(20).max(100).openapi({ param: { name: 'token', in: 'path' } }) });
+const TokenParams = z.object({ token: z.string().max(200).openapi({ param: { name: 'token', in: 'path' } }) });
 const PublicSchema = z
   .object({
     status: Status,
@@ -578,6 +599,8 @@ const PublicSchema = z
     canSign: z.boolean().openapi({ description: 'Pendiente, verificado o no, y sin firmas anteriores por hacer' }),
     waitingFor: z.string().nullable().openapi({ description: 'Quién tiene que firmar antes (si el orden importa)' }),
     used: z.boolean().openapi({ description: 'Ya firmó o rechazó con este enlace: solo sirve para ver y descargar' }),
+    documentViewed: z.boolean().openapi({ description: 'En esta sesión ya se ha abierto el documento (hace falta para firmar)' }),
+    sessionExpiresAt: Timestamp.nullable().openapi({ description: 'Caducidad de la sesión de este navegador (cabecera X-Signature-Session)' }),
     signedDocumentAvailable: z.boolean().openapi({ description: 'Completa: GET …/document da la copia firmada' }),
     summary: z.object({
       clientName: z.string(), positionName: z.string(), startDate: z.string().nullable(), endDate: z.string().nullable(),
@@ -592,14 +615,31 @@ interface PublicContext {
   tenantId: string; requestId: string; signerId: string; role: 'worker' | 'client' | 'ett'; signerName: string;
   signerStatus: 'pending' | 'signed' | 'rejected'; status: PublicOut['status']; kind: PublicOut['kind']; title: string;
   documentSha256: string; acceptanceText: string; tokenExpiresAt: string | null; verified: boolean; failedAttempts: number;
-  storagePath: string; documentName: string; ettName: string; waitingFor: string | null; pendingSigners: string | null; used: boolean;
+  storagePath: string; documentName: string; ettName: string; waitingFor: string | null; pendingSigners: string | null; used: boolean; viewed?: boolean; sessionExpiresAt?: string | null;
   signedStoragePath: string | null; signedDocumentName: string | null; signedDocumentSha256: string | null;
   summary: PublicOut['summary'];
 }
 
-async function publicContext(tx: Tx, token: string, opts: { allowExpired?: boolean } = {}): Promise<PublicContext> {
-  const [row] = await tx<{ ctx: PublicContext | null }[]>`select private.signature_public_context(${hashToken(token)}) as ctx`;
+/** Token de sesión del navegador que se identificó (cabecera X-Signature-Session). */
+const SESSION_HEADER = 'x-signature-session';
+const sessionOf = (c: Context<AppEnv>) => {
+  const v = c.req.header(SESSION_HEADER)?.trim();
+  return v && /^[A-Za-z0-9_-]{20,100}$/.test(v) ? hashToken(v) : null;
+};
+const SESSION_MINUTES = 30;
+
+async function publicContext(tx: Tx, token: string, session: string | null, opts: { allowExpired?: boolean } = {}): Promise<PublicContext> {
+  const [row] = await tx<{ ctx: PublicContext | null; s: { valid: boolean; viewed: boolean; expiresAt: string | null } | null }[]>`
+    select private.signature_public_context(${hashToken(token)}) as ctx,
+           private.signature_public_session(${hashToken(token)}, ${session ?? ''}) as s
+  `;
   const ctx = row?.ctx;
+  if (ctx) {
+    // Identificado solo en el navegador que tiene la sesión (F3); el enlace por sí solo no basta.
+    ctx.verified = row!.s?.valid ?? false;
+    ctx.viewed = row!.s?.viewed ?? false;
+    ctx.sessionExpiresAt = row!.s?.valid ? row!.s.expiresAt : null;
+  }
   if (!ctx) {
     throw new ApiError(404, 'enlace_no_valido', 'Este enlace ya no es válido: puede que ya se haya usado, que se haya enviado otro o que se haya bloqueado');
   }
@@ -615,6 +655,7 @@ function presentPublic(ctx: PublicContext): PublicOut {
     expiresAt: ctx.tokenExpiresAt, canSign: ctx.status === 'pending' && ctx.signerStatus === 'pending' && !ctx.used && !ctx.waitingFor,
     waitingFor: ctx.waitingFor, acceptanceText: ctx.acceptanceText, documentSha256: ctx.documentSha256, used: ctx.used,
     signedDocumentAvailable: ctx.status === 'signed' && ctx.signedStoragePath !== null, summary: ctx.summary,
+    documentViewed: ctx.viewed ?? false, sessionExpiresAt: ctx.sessionExpiresAt ?? null,
   };
 }
 const requireOpen = (ctx: PublicContext) => {
@@ -624,7 +665,9 @@ const requireOpen = (ctx: PublicContext) => {
   }
 };
 const requireVerified = (ctx: PublicContext) => {
-  if (!ctx.verified) throw new ApiError(409, 'conflicto', 'Antes confirma tu identidad con los 4 últimos caracteres de tu documento');
+  if (!ctx.verified) {
+    throw new ApiError(409, 'conflicto', 'Confirma tu identidad en este navegador con los 4 últimos caracteres de tu documento');
+  }
 };
 const publicErrors = errorResponses(400, 404, 409, 410, 422, 423, 503);
 
@@ -641,7 +684,8 @@ export const publicSignatures = createRouter()
     }),
     async (c) => {
       const { token } = c.req.valid('param');
-      const out = await withPublic(c.get('sql'), async (tx) => presentPublic(await publicContext(tx, token)));
+      const session = sessionOf(c);
+      const out = await withPublic(c.get('sql'), async (tx) => presentPublic(await publicContext(tx, token, session)));
       return c.json(out, 200);
     },
   )
@@ -654,19 +698,37 @@ export const publicSignatures = createRouter()
       description:
         `Los 4 últimos caracteres del DNI/NIE (o del documento del contacto). ${MAX_ATTEMPTS} intentos: 422 ` +
         '`verificacion_fallida` con los que quedan; al último, 423 `enlace_bloqueado` (hay que pedir otro enlace).',
-      request: { params: TokenParams, body: jsonBody(z.strictObject({ code: z.string().trim().min(1).max(10) })) },
-      responses: { 200: jsonContent(z.object({ verified: z.boolean(), attemptsLeft: z.number().int() }), 'Verificado'), ...publicErrors },
+      request: { params: TokenParams, body: jsonBody(z.object({ code: z.string().max(50) })) },
+      responses: {
+        200: jsonContent(z.object({
+          verified: z.boolean(), attemptsLeft: z.number().int(),
+          sessionToken: z.string().openapi({ description: 'Se manda en la cabecera X-Signature-Session para ver, firmar y rechazar (30 min)' }),
+          sessionExpiresAt: Timestamp,
+        }).openapi('PublicSignatureSession'), 'Verificado'),
+        ...publicErrors,
+      },
     }),
     async (c) => {
       const { token } = c.req.valid('param');
+      const session = sessionOf(c);
       const { code } = c.req.valid('json');
       const info = clientInfo(c);
+      if (!/^[0-9A-Za-z]{4}$/.test(code.replace(/[\s.-]/g, ''))) {
+        throw new ApiError(422, 'validacion', 'Escribe los 4 últimos caracteres de tu documento (números o letras)', [{ path: 'code', message: '4 caracteres' }]);
+      }
+      const newSession = newToken();
       const result = await withPublic(c.get('sql'), async (tx) => {
-        const ctx = await publicContext(tx, token);
+        const ctx = await publicContext(tx, token, session);
         requireOpen(ctx);
-        const [row] = await tx<{ r: { result: string; attemptsLeft: number } }[]>`
+        const [row] = await tx<{ r: { result: string; attemptsLeft: number; sessionExpiresAt?: string } }[]>`
           select private.signature_public_verify(${hashToken(token)}, ${code}, ${info.ip}, ${info.userAgent}, ${MAX_ATTEMPTS}) as r
         `;
+        if (row!.r.result === 'ok') {
+          const [ses] = await tx<{ at: string }[]>`
+            select private.signature_public_start_session(${hashToken(token)}, ${hashToken(newSession)}, ${SESSION_MINUTES}) as at
+          `;
+          row!.r.sessionExpiresAt = ses!.at;
+        }
         return row!.r;
       });
       if (result.result === 'locked') {
@@ -677,7 +739,7 @@ export const publicSignatures = createRouter()
           `Los caracteres no coinciden. Te ${result.attemptsLeft === 1 ? 'queda 1 intento' : `quedan ${result.attemptsLeft} intentos`}`);
       }
       if (result.result !== 'ok') throw new ApiError(404, 'enlace_no_valido', 'Este enlace ya no es válido');
-      return c.json({ verified: true, attemptsLeft: result.attemptsLeft }, 200);
+      return c.json({ verified: true, attemptsLeft: result.attemptsLeft, sessionToken: newSession, sessionExpiresAt: result.sessionExpiresAt! }, 200);
     },
   )
   .openapi(
@@ -689,32 +751,39 @@ export const publicSignatures = createRouter()
       description:
         'Tras confirmar la identidad. Antes de firmar, el documento a firmar (queda en las evidencias como «visto»). Después ' +
         'de firmar, con el mismo enlace y mientras no caduque: la copia firmada si ya han firmado todos (`signed: true`); si ' +
-        'no, 409. URL firmada de 5 minutos y la huella.',
+        'no, 409. URL firmada de 5 minutos para verlo en línea (`url`) y otra para descargarlo (`downloadUrl`): para ' +
+        'renovarlas, se vuelve a llamar. Hace falta la cabecera `X-Signature-Session` (la da /verify).',
       request: { params: TokenParams },
       responses: {
-        200: jsonContent(z.object({ url: z.string(), sha256: z.string(), expiresIn: z.number().int(), signed: z.boolean() })
-          .openapi('PublicSignatureDocument'), 'Documento'),
+        200: jsonContent(z.object({
+          url: z.string().openapi({ description: 'Para verlo en línea (sin descargar). Caduca: se pide otra volviendo a llamar' }),
+          downloadUrl: z.string().openapi({ description: 'Para descargarlo' }),
+          sha256: z.string(), expiresIn: z.number().int(), signed: z.boolean(),
+        }).openapi('PublicSignatureDocument'), 'Documento'),
         ...publicErrors,
       },
     }),
     async (c) => {
       const { token } = c.req.valid('param');
+      const session = sessionOf(c);
       const storage = requireStorage(c.get('storage'));
       const info = clientInfo(c);
       const out = await withPublic(c.get('sql'), async (tx) => {
-        const ctx = await publicContext(tx, token);
+        const ctx = await publicContext(tx, token, session);
         requireVerified(ctx);
         if (ctx.used) {
           if (ctx.status !== 'signed' || !ctx.signedStoragePath) {
             throw new ApiError(409, 'conflicto', ctx.status === 'pending'
               ? `La copia firmada estará cuando firme ${ctx.pendingSigners ?? 'el resto'}` : 'No hay copia firmada');
           }
-          return { url: await storage.signedDownloadUrl(ctx.signedStoragePath, ctx.signedDocumentName ?? undefined),
+          return { url: await storage.signedDownloadUrl(ctx.signedStoragePath),
+            downloadUrl: await storage.signedDownloadUrl(ctx.signedStoragePath, ctx.signedDocumentName ?? 'documento firmado.pdf'),
             sha256: ctx.signedDocumentSha256!, expiresIn: DOWNLOAD_URL_TTL_SECONDS, signed: true };
         }
         requireOpen(ctx);
-        await tx`select private.signature_public_event(${hashToken(token)}, 'viewed', ${info.ip}, ${info.userAgent}, ${ctx.documentSha256})`;
-        return { url: await storage.signedDownloadUrl(ctx.storagePath, ctx.documentName), sha256: ctx.documentSha256, expiresIn: DOWNLOAD_URL_TTL_SECONDS, signed: false };
+        await tx`select private.signature_public_event(${hashToken(token)}, ${session}, 'viewed', ${info.ip}, ${info.userAgent}, ${ctx.documentSha256})`;
+        return { url: await storage.signedDownloadUrl(ctx.storagePath), downloadUrl: await storage.signedDownloadUrl(ctx.storagePath, ctx.documentName),
+          sha256: ctx.documentSha256, expiresIn: DOWNLOAD_URL_TTL_SECONDS, signed: false };
       });
       return c.json(out, 200);
     },
@@ -733,30 +802,32 @@ export const publicSignatures = createRouter()
     }),
     async (c) => {
       const { token } = c.req.valid('param');
+      const session = sessionOf(c);
       const body = c.req.valid('json');
       const storage = requireStorage(c.get('storage'));
       const sql = c.get('sql');
       const info = clientInfo(c);
       const before = await withPublic(sql, async (tx) => {
-        const ctx = await publicContext(tx, token);
+        const ctx = await publicContext(tx, token, session);
         requireOpen(ctx);
         requireVerified(ctx);
+        if (!ctx.viewed) throw new ApiError(409, 'conflicto', 'Abre el documento antes de firmarlo');
         return ctx;
       });
       const current = sha256(await storage.download(before.storagePath));
       if (current !== before.documentSha256 || body.documentSha256 !== before.documentSha256) {
         await withPublic(sql, (tx) => tx`
-          select private.signature_public_event(${hashToken(token)}, 'document_mismatch', ${info.ip}, ${info.userAgent}, ${current})
+          select private.signature_public_event(${hashToken(token)}, ${session}, 'document_mismatch', ${info.ip}, ${info.userAgent}, ${current})
         `);
         throw new ApiError(409, 'documento_cambiado', 'El documento no es el que se envió a firmar. Avisa a la empresa');
       }
       const out = await withPublic(sql, async (tx) => {
         const [row] = await tx<{ r: { complete: boolean } }[]>`
-          select private.signature_public_decide(${hashToken(token)}, true, ${body.acceptedText}, ${body.documentSha256}, null,
+          select private.signature_public_decide(${hashToken(token)}, ${session}, true, ${body.acceptedText}, ${body.documentSha256}, null,
                                                  ${info.ip}, ${info.userAgent}) as r
         `;
         if (row!.r.complete) await finalize(tx, storage, before.tenantId, before.requestId);
-        const after = await publicContext(tx, token, { allowExpired: true });
+        const after = await publicContext(tx, token, session, { allowExpired: true });
         return presentPublic(after);
       });
       return c.json(out, 200);
@@ -769,21 +840,26 @@ export const publicSignatures = createRouter()
       tags,
       summary: 'Firma con enlace: rechazar',
       description: 'Tras confirmar la identidad, con el motivo. La solicitud queda rechazada y el enlace usado.',
-      request: { params: TokenParams, body: jsonBody(z.strictObject({ reason: z.string().trim().min(3).max(500) })) },
+      request: { params: TokenParams, body: jsonBody(z.object({ reason: z.string().max(2000) })) },
       responses: { 200: jsonContent(PublicSchema, 'Rechazado'), ...publicErrors },
     }),
     async (c) => {
       const { token } = c.req.valid('param');
-      const { reason } = c.req.valid('json');
+      const session = sessionOf(c);
+      const reason = c.req.valid('json').reason.trim();
+      if (reason.length < 3 || reason.length > 500) {
+        throw new ApiError(422, 'validacion', reason.length < 3 ? 'Cuéntanos brevemente por qué no lo firmas (al menos 3 letras)'
+          : 'El motivo es demasiado largo (máximo 500 caracteres)', [{ path: 'reason', message: 'Entre 3 y 500 caracteres' }]);
+      }
       const info = clientInfo(c);
       const out = await withPublic(c.get('sql'), async (tx) => {
-        const ctx = await publicContext(tx, token);
+        const ctx = await publicContext(tx, token, session);
         requireOpen(ctx);
         requireVerified(ctx);
         await tx`
-          select private.signature_public_decide(${hashToken(token)}, false, null, ${ctx.documentSha256}, ${reason}, ${info.ip}, ${info.userAgent})
+          select private.signature_public_decide(${hashToken(token)}, ${session}, false, null, ${ctx.documentSha256}, ${reason}, ${info.ip}, ${info.userAgent})
         `;
-        return presentPublic(await publicContext(tx, token, { allowExpired: true }));
+        return presentPublic(await publicContext(tx, token, session, { allowExpired: true }));
       });
       return c.json(out, 200);
     },

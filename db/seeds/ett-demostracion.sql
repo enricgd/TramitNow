@@ -42,7 +42,7 @@ end $$;
 
 -- Los roles de serie y las tablas maestras (presupuestos, peticiones y candidatos) los crean triggers al insertar la ETT.
 insert into public.tenants (code, legal_name, trade_name, tax_id)
-values ('DEMOSTRACION', 'Ejemplo Trabajo Temporal, S.L.', 'Ejemplo ETT', 'B99999999')
+values ('DEMOSTRACION', 'Ejemplo Trabajo Temporal, S.L.', 'Ejemplo ETT', 'B99999997')
 returning id as tenant_id \gset
 
 -- Direcciones (municipios del INE).
@@ -57,7 +57,7 @@ values (:'tenant_id', 'Carrer', 'Exemple', '45', '08015', 'Barcelona', '08019', 
 returning id as addr_bcn \gset
 
 insert into public.companies (tenant_id, code, name, company_type, tax_id, phone, email, website, address_id)
-values (:'tenant_id', 'EJ', 'Ejemplo Trabajo Temporal, S.L.', 'ett', 'B99999999', '+34 944 000 000',
+values (:'tenant_id', 'EJ', 'Ejemplo Trabajo Temporal, S.L.', 'ett', 'B99999997', '+34 944 000 000',
         'hola@ejemplo-ett.example', 'https://ejemplo-ett.example', :'addr_bilbao')
 returning id as company_id \gset
 

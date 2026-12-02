@@ -62,7 +62,7 @@ export function createApp(options: {
     cors({
       origin: config.corsOrigins,
       allowMethods: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE', 'OPTIONS'],
-      allowHeaders: ['Authorization', 'Content-Type'],
+      allowHeaders: ['Authorization', 'Content-Type', 'X-Signature-Session'],
       maxAge: 600,
     }),
   );

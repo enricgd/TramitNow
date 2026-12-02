@@ -37,6 +37,7 @@ import {
   normalizeSchedule,
   preCpdChecks,
   scheduleIssues,
+  workingTimeIssues,
 } from '../lib/requests.js';
 import { requireStorage } from '../lib/storage.js';
 import { type PositionCalc, PositionCalcSchema, hideCalculationCosts } from './quotes.js';
@@ -235,6 +236,10 @@ const RequestSchema = z
     risksDocument: z.object({ documentId: z.guid(), name: z.string() }).nullable()
       .openapi({ description: 'Evaluación de riesgos del cliente adjunta (tipo request_risk_assessment): vale en lugar del texto y sale como anexo del CPD previo' }),
     art8: Art8Schema,
+    scheduleCheck: z.object({
+      ok: z.boolean(), maxDailyHours: z.number(), maxWeeklyHours: z.number(),
+      issues: z.array(z.object({ code: z.enum(['daily_hours', 'weekly_hours']), message: z.string() })),
+    }).openapi({ description: 'Jornada frente a los límites de la ETT (art. 34 ET o convenio; Mi ETT maxDailyHours y maxWeeklyHours). Solo avisa' }),
     cpdSigned: z.object({
       signedAt: z.string(), documentId: z.guid(), documentName: z.string().nullable(), recordedByName: z.string().nullable(), recordedAt: Timestamp,
     }).nullable().openapi({ description: 'CPD firmado por la empresa usuaria (registro a mano). Paso «CPD» de los expedientes' }),
@@ -582,11 +587,29 @@ async function loadDetail(tx: Tx, tenantId: string, id: string) {
     peopleInRequests: inRequests,
   });
   // Art. 8 en el CPD previo: las prohibiciones bloquean; que falte una declaración solo avisa (va en el CPD para firmarla).
+  // Jornada (L3) y salario mínimo (L4): solo avisan.
+  const [limits] = await tx<{ maxDailyHours: number; maxWeeklyHours: number; smiHour: number | null; smiAnnual: number | null }[]>`
+    select t.max_daily_hours::float8 as max_daily_hours, t.max_weekly_hours::float8 as max_weekly_hours,
+           (m).annual_amount::float8 / (m).reference_annual_hours::float8 as smi_hour, (m).annual_amount::float8 as smi_annual
+    from public.tenants t cross join (select private.minimum_wage_at(coalesce(${row.startDate}::date, current_date)) as m) x
+    where t.id = ${tenantId}
+  `;
+  const working = workingTimeIssues(row.schedule, row.weeklyHours ?? 0, limits!);
+  checks.push({ code: 'working_time', ok: working.length === 0, blocking: false, field: 'schedule',
+    message: working.length ? working.map((w) => w.message).join('; ')
+      : `Jornada dentro de los límites (${limits!.maxDailyHours} h al día, ${limits!.maxWeeklyHours} h a la semana)` });
+  if (limits!.smiHour) {
+    const ok = row.salaryHour >= limits!.smiHour - 0.005;
+    checks.push({ code: 'minimum_wage', ok, blocking: false, field: 'salaryHour',
+      message: ok ? 'Salario igual o superior al salario mínimo interprofesional'
+        : `El salario (${row.salaryHour.toFixed(2)} €/h) queda por debajo del salario mínimo interprofesional (${limits!.smiHour.toFixed(2)} €/h)` });
+  }
+  const scheduleCheck = { ok: working.length === 0, maxDailyHours: limits!.maxDailyHours, maxWeeklyHours: limits!.maxWeeklyHours, issues: working };
   for (const i of art8Issues(art8.input, false)) {
     checks.push({ code: `art8_${i.code}`, ok: false, blocking: i.severity === 'blocked', message: i.message, field: 'art8' });
   }
 
-  return { row, agreementCheck, siblings, otherPositions, inRequests, slotList, signed: signed ?? null, checks, risksDocument, art8 };
+  return { row, agreementCheck, siblings, otherPositions, inRequests, slotList, signed: signed ?? null, checks, risksDocument, art8, scheduleCheck };
 }
 type Detail = Awaited<ReturnType<typeof loadDetail>>;
 
@@ -620,6 +643,7 @@ function present(d: Detail, ctx: TenantContext): RequestOut {
     weeklyHours: r.weeklyHours,
     legalChecks: null,
     risksDocument: d.risksDocument,
+    scheduleCheck: d.scheduleCheck,
     art8: {
       clientIsEtt: d.art8.clientIsEtt,
       hazardousWork: d.art8.hazardousWork,
@@ -733,12 +757,19 @@ type CreateBody = z.infer<typeof RequestCreateSchema>;
 
 /** Crea una petición de un puesto de un presupuesto aceptado (la base de datos copia las condiciones). */
 async function createRequest(tx: Tx, ctx: TenantContext, body: CreateBody, versionId?: string): Promise<string> {
-  const [src] = await tx<{ companyId: string; branchId: string; clientId: string | null; versionId: string; description: string | null; signerId: string | null }[]>`
+  const [src] = await tx<{ companyId: string; branchId: string; clientId: string | null; versionId: string; description: string | null;
+    signerId: string | null; centerId: string | null; startDate: string | null; endDate: string | null }[]>`
     select q.company_id, q.branch_id, q.client_id, p.version_id, p.description,
            (select cc.id from public.client_contacts cc
             where cc.tenant_id = q.tenant_id and cc.client_id = q.client_id and cc.signs_cpds and cc.deleted_at is null
-            order by cc.is_main desc, cc.created_at limit 1) as signer_id
+            order by cc.is_main desc, cc.created_at limit 1) as signer_id,
+           -- Hereda del presupuesto (B4): el centro si el cliente solo tiene uno, el inicio previsto y el fin por la duración.
+           (select min(ce.id::text)::uuid from public.client_centers ce
+            where ce.tenant_id = q.tenant_id and ce.client_id = q.client_id and ce.deleted_at is null having count(*) = 1) as center_id,
+           to_char(v.expected_start_date, 'YYYY-MM-DD') as start_date,
+           to_char((v.expected_start_date + make_interval(months => ceil(v.duration_months)::int))::date - 1, 'YYYY-MM-DD') as end_date
     from public.quote_positions p join public.quotes q on q.tenant_id = p.tenant_id and q.id = p.quote_id
+    join public.quote_versions v on v.tenant_id = p.tenant_id and v.id = p.version_id
     where p.tenant_id = ${ctx.tenantId} and p.id = ${body.quotePositionId}
   `;
   if (!src) throw new ApiError(422, 'referencia_invalida', 'El puesto del presupuesto no existe');
@@ -755,6 +786,8 @@ async function createRequest(tx: Tx, ctx: TenantContext, body: CreateBody, versi
     responsibleUserId: ctx.userId,
     tasks: src.description,
     clientSignerContactId: src.signerId,
+    ...(src.centerId ? { clientCenterId: src.centerId } : {}),
+    ...(src.startDate && body.startDate === undefined ? { startDate: src.startDate, endDate: src.endDate } : {}),
     ...serviceColumns(tx, body),
   };
   const [created] = await tx<{ id: string }[]>`insert into public.requests ${tx(values as never)} returning id`;
@@ -804,6 +837,98 @@ const RequestCreated = { 201: jsonContent(RequestSchema, 'Petición creada'), ..
 // ---------------------------------------------------------------------------
 // Rutas
 // ---------------------------------------------------------------------------
+/** Genera el CPD previo o el CPD (mismo contenido, distinto título y tipo de documento) y lo guarda en la petición. */
+async function buildCpdDocument(tx: Tx, ctx: TenantContext, storage: ReturnType<typeof storageOf>, id: string, mode: 'pre' | 'cpd') {
+  const d = await loadDetail(tx, ctx.tenantId, id);
+  const r = d.row;
+  requireOpen(r.status);
+  const failed = d.checks.filter((x: PreCpdCheck) => x.blocking && !x.ok);
+  const art8 = failed.filter((x) => x.field === 'art8');
+  if (art8.length) {
+    throw new ApiError(422, 'art8_bloqueado', `No se puede ceder personal en esta petición: ${art8.map((x) => x.message).join('; ')}`,
+      art8.map((x) => ({ path: x.code, message: x.message })));
+  }
+  if (failed.some((x) => x.code === 'salary_agreement')) {
+    const first = d.agreementCheck!.periods.find((p) => p.belowAgreement)!;
+    throw new ApiError(422, 'salario_bajo_convenio',
+      `El salario de la petición (${r.salaryHour.toFixed(2)} €/h) queda por debajo del convenio vigente desde el ` +
+      `${first.from.split('-').reverse().join('/')} (${first.minimumSalaryHour!.toFixed(2)} €/h). La ley no lo permite ` +
+      '(art. 11 de la Ley 14/1994): crea una versión nueva del presupuesto');
+  }
+  if (failed.length) {
+    throw new ApiError(409, 'cpd_incompleto', `Faltan datos para generar el ${mode === 'cpd' ? 'CPD' : 'CPD previo'}`,
+      failed.map((x) => ({ path: x.field, message: x.message })));
+  }
+  const useCase = USE_CASES.find((u) => u.code === r.useCase)!;
+  const typeCode = mode === 'cpd' ? 'request_cpd' : 'request_pre_cpd';
+  const [type] = await tx<{ id: string }[]>`
+    select id from public.catalog_items where tenant_id = ${ctx.tenantId} and catalog = 'document_type'
+      and code = ${typeCode} and deleted_at is null limit 1
+  `;
+  if (!type) throw new ApiError(409, 'conflicto', `Falta el tipo de documento «${mode === 'cpd' ? 'CPD' : 'CPD previo'}» en las tablas maestras`);
+  const calc = r.calcResult;
+  const pdf = await renderPreCpdPdf({
+    mode,
+    code: r.code,
+    ett: {
+      name: r.ettName, taxId: r.ettTaxId, tradeName: r.ettTradeName, authorizationNumber: r.ettAuthorizationNumber,
+      authorizationDate: r.ettAuthorizationDate, authorizationScope: r.ettAuthorizationScope,
+      representativeName: r.ettRepresentativeName, representativePosition: r.ettRepresentativePosition,
+      representativeIdType: r.ettRepresentativeIdType, representativeIdNumber: r.ettRepresentativeIdNumber,
+    },
+    client: { name: r.clientName, taxId: r.clientTaxId },
+    center: r.clientCenterName ? { name: r.clientCenterName, address: r.clientCenterAddress } : null,
+    signer: r.clientSignerContactName ? { name: r.clientSignerContactName, position: r.clientSignerContactPosition } : null,
+    quote: { code: r.quoteCode, versionNumber: r.quoteVersionNumber },
+    useCase: { name: useCase.name, legalReference: useCase.legalReference, justification: r.useCaseJustification! },
+    positionName: r.positionName,
+    categoryName: r.categoryName,
+    level: r.level,
+    collectiveAgreementName: r.collectiveAgreementName,
+    qualification: r.qualification,
+    requiredLicenses: r.requiredLicenses,
+    tasks: r.tasks!,
+    risks: r.risks,
+    risksAnnex: d.risksDocument?.name ?? null,
+    art8: {
+      strike: d.art8.strike ? { affirmative: d.art8.strike.affirmative, declaredAt: d.art8.strike.declaredAt, contactName: d.art8.strike.contactName } : null,
+      downsizedPositions: d.art8.downsizedPositions
+        ? { affirmative: d.art8.downsizedPositions.affirmative, declaredAt: d.art8.downsizedPositions.declaredAt, contactName: d.art8.downsizedPositions.contactName }
+        : null,
+      hazardousWork: d.art8.hazardousWork,
+      hazardousExceptionBasis: d.art8.hazardousException?.basis ?? null,
+    },
+    ppe: r.ppe,
+    startDate: r.startDate!,
+    endDate: r.endDate,
+    positionsCount: r.positionsCount,
+    shiftName: r.shiftName,
+    workdayType: r.workdayType,
+    schedule: r.schedule,
+    weeklyHours: r.weeklyHours ?? 0,
+    grossSalaryHour: r.grossSalaryHour,
+    rateHour: r.rateHour,
+    extras: r.extras,
+    retribution: {
+      salaryHour: calc?.salaryHour ?? r.salaryHour,
+      vacationHour: calc?.vacationHour ?? null,
+      agreementMinimumSalaryHour: r.agreementMinimumSalaryHour,
+    },
+  });
+  const name = mode === 'cpd' ? `CPD ${r.code}.pdf` : `CPD previo ${r.code}.pdf`;
+  const storagePath = `${ctx.tenantId}/request/${id}/${randomUUID()}.pdf`;
+  await storage.upload(storagePath, pdf, 'application/pdf');
+  const [doc] = await tx<{ id: string }[]>`
+    insert into public.documents ${tx({
+      tenantId: ctx.tenantId, entityType: 'request', entityId: id, typeId: type.id, name, storagePath,
+      mimeType: 'application/pdf', sizeBytes: pdf.byteLength, status: 'draft',
+      notes: mode === 'cpd' ? 'Contrato de puesta a disposición generado desde la petición, para firmar'
+        : 'Condiciones de la puesta a disposición generadas desde la petición',
+    })} returning id
+  `;
+  return { documentId: doc!.id, name };
+}
+
 export const requests = createRouter()
   .openapi(
     createRoute({
@@ -1080,84 +1205,8 @@ export const requests = createRouter()
       const { id } = c.req.valid('param');
       const storage = storageOf(c);
       const result = await withTenant(c, { permission: MANAGE }, async (tx, ctx) => {
-        const d = await loadDetail(tx, ctx.tenantId, id);
-        const r = d.row;
-        requireOpen(r.status);
-        const failed = d.checks.filter((x: PreCpdCheck) => x.blocking && !x.ok);
-        const art8 = failed.filter((x) => x.field === 'art8');
-        if (art8.length) {
-          throw new ApiError(422, 'art8_bloqueado', `No se puede ceder personal en esta petición: ${art8.map((x) => x.message).join('; ')}`,
-            art8.map((x) => ({ path: x.code, message: x.message })));
-        }
-        if (failed.some((x) => x.code === 'salary_agreement')) {
-          const first = d.agreementCheck!.periods.find((p) => p.belowAgreement)!;
-          throw new ApiError(422, 'salario_bajo_convenio',
-            `El salario de la petición (${r.salaryHour.toFixed(2)} €/h) queda por debajo del convenio vigente desde el ` +
-            `${first.from.split('-').reverse().join('/')} (${first.minimumSalaryHour!.toFixed(2)} €/h). La ley no lo permite ` +
-            '(art. 11 de la Ley 14/1994): crea una versión nueva del presupuesto');
-        }
-        if (failed.length) {
-          throw new ApiError(409, 'cpd_incompleto', 'Faltan datos para generar el CPD previo',
-            failed.map((x) => ({ path: x.field, message: x.message })));
-        }
-        const useCase = USE_CASES.find((u) => u.code === r.useCase)!;
-        const [type] = await tx<{ id: string }[]>`
-          select id from public.catalog_items where tenant_id = ${ctx.tenantId} and catalog = 'document_type'
-            and code = 'request_pre_cpd' and deleted_at is null limit 1
-        `;
-        if (!type) throw new ApiError(409, 'conflicto', 'Falta el tipo de documento «CPD previo» en las tablas maestras');
-        const pdf = await renderPreCpdPdf({
-          code: r.code,
-          ett: {
-            name: r.ettName, taxId: r.ettTaxId, tradeName: r.ettTradeName, authorizationNumber: r.ettAuthorizationNumber,
-            authorizationDate: r.ettAuthorizationDate, authorizationScope: r.ettAuthorizationScope,
-            representativeName: r.ettRepresentativeName, representativePosition: r.ettRepresentativePosition,
-            representativeIdType: r.ettRepresentativeIdType, representativeIdNumber: r.ettRepresentativeIdNumber,
-          },
-          client: { name: r.clientName, taxId: r.clientTaxId },
-          center: r.clientCenterName ? { name: r.clientCenterName, address: r.clientCenterAddress } : null,
-          signer: r.clientSignerContactName ? { name: r.clientSignerContactName, position: r.clientSignerContactPosition } : null,
-          quote: { code: r.quoteCode, versionNumber: r.quoteVersionNumber },
-          useCase: { name: useCase.name, legalReference: useCase.legalReference, justification: r.useCaseJustification! },
-          positionName: r.positionName,
-          categoryName: r.categoryName,
-          level: r.level,
-          collectiveAgreementName: r.collectiveAgreementName,
-          qualification: r.qualification,
-          requiredLicenses: r.requiredLicenses,
-          tasks: r.tasks!,
-          risks: r.risks,
-          risksAnnex: d.risksDocument?.name ?? null,
-          art8: {
-            strike: d.art8.strike ? { affirmative: d.art8.strike.affirmative, declaredAt: d.art8.strike.declaredAt, contactName: d.art8.strike.contactName } : null,
-            downsizedPositions: d.art8.downsizedPositions
-              ? { affirmative: d.art8.downsizedPositions.affirmative, declaredAt: d.art8.downsizedPositions.declaredAt, contactName: d.art8.downsizedPositions.contactName }
-              : null,
-            hazardousWork: d.art8.hazardousWork,
-            hazardousExceptionBasis: d.art8.hazardousException?.basis ?? null,
-          },
-          ppe: r.ppe,
-          startDate: r.startDate!,
-          endDate: r.endDate,
-          positionsCount: r.positionsCount,
-          shiftName: r.shiftName,
-          workdayType: r.workdayType,
-          schedule: r.schedule,
-          weeklyHours: r.weeklyHours ?? 0,
-          grossSalaryHour: r.grossSalaryHour,
-          rateHour: r.rateHour,
-          extras: r.extras,
-        });
-        const name = `CPD previo ${r.code}.pdf`;
-        const storagePath = `${ctx.tenantId}/request/${id}/${randomUUID()}.pdf`;
-        await storage.upload(storagePath, pdf, 'application/pdf');
-        const [doc] = await tx<{ id: string }[]>`
-          insert into public.documents ${tx({
-            tenantId: ctx.tenantId, entityType: 'request', entityId: id, typeId: type.id, name, storagePath,
-            mimeType: 'application/pdf', sizeBytes: pdf.byteLength, status: 'draft',
-            notes: 'Condiciones de la puesta a disposición generadas desde la petición',
-          })} returning id
-        `;
+        const { documentId: docId, name } = await buildCpdDocument(tx, ctx, storage, id, 'pre');
+        const doc = { id: docId };
         await tx`
           update public.requests
              set pre_cpd_status = 'generated', pre_cpd_outdated = false, pre_cpd_document_id = ${doc!.id},
@@ -1168,6 +1217,31 @@ export const requests = createRouter()
         `;
         return { documentId: doc!.id, name };
       });
+      return c.json(result, 201);
+    },
+  )
+  .openapi(
+    createRoute({
+      method: 'post',
+      path: '/requests/{id}/cpd',
+      tags,
+      summary: 'Generar el CPD para firmar (PDF)',
+      description:
+        'El contrato de puesta a disposición con el mismo contenido que el CPD previo (retribución del puesto en la empresa ' +
+        'usuaria, art. 11.1; declaraciones del art. 8; horario completo) y las mismas comprobaciones. Se guarda como ' +
+        'documento de la petición de tipo «Contrato de puesta a disposición (CPD) para firmar» (`request_cpd`): es el que se ' +
+        'firma en la app (`POST /v1/signature-requests` con `kind: cpd`). No cambia el estado del CPD previo.',
+      security: bearerSecurity,
+      request: { params: IdParams },
+      responses: {
+        201: jsonContent(z.object({ documentId: z.guid(), name: z.string() }).openapi('RequestCpdPdf'), 'Documento generado'),
+        ...errorResponses(400, 401, 403, 404, 409, 422, 503),
+      },
+    }),
+    async (c) => {
+      const { id } = c.req.valid('param');
+      const storage = storageOf(c);
+      const result = await withTenant(c, { permission: MANAGE }, (tx, ctx) => buildCpdDocument(tx, ctx, storage, id, 'cpd'));
       return c.json(result, 201);
     },
   )

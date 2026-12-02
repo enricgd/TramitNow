@@ -55,8 +55,16 @@ async function upload(entityType: string, entityId: string, typeCode: string, na
 }
 
 const token = (url: string) => url.split('/firmar/')[1]!;
-const pub = (method: string, t: string, suffix = '', body?: unknown) =>
-  call(method, `/v1/public/signatures/${t}${suffix}`, body === undefined ? {} : { body });
+/** Sesión del navegador que se identificó (X-Signature-Session), por enlace: la guarda /verify. */
+const sessions = new Map<string, string>();
+const pub = async (method: string, t: string, suffix = '', body?: unknown, opts: { noSession?: boolean } = {}) => {
+  const session = opts.noSession ? undefined : sessions.get(t);
+  const res = await call(method, `/v1/public/signatures/${t}${suffix}`, {
+    ...(body === undefined ? {} : { body }), ...(session ? { headers: { 'X-Signature-Session': session } } : {}),
+  });
+  if (suffix === '/verify' && res.status === 200) sessions.set(t, res.body.sessionToken);
+  return res;
+};
 
 beforeAll(async () => {
   await adminSql`select private.seed_hiring_catalogs(${T.A})`;
@@ -198,7 +206,11 @@ describe('contrato: trabajador con enlace y ETT con sesión, en orden', () => {
     const t2 = token(again.body.url);
     const ok = await pub('POST', t2, '/verify', { code: DNI.slice(-4).toLowerCase() });
     expect(ok.status).toBe(200);
-    expect(ok.body.verified).toBe(true);
+    expect(ok.body).toMatchObject({ verified: true, sessionToken: expect.stringMatching(/^[A-Za-z0-9_-]{40,}$/) });
+    // La identificación es del navegador, no del enlace (F3): sin la sesión, el mismo enlace vuelve a pedir el código.
+    expect((await pub('GET', t2, '', undefined, { noSession: true })).body.verified).toBe(false);
+    expect((await pub('GET', t2, '/document', undefined, { noSession: true })).status).toBe(409);
+    expect((await pub('GET', t2)).body).toMatchObject({ verified: true, documentViewed: false });
     process.env.TEST_SIGN_TOKEN = t2;
   });
 
@@ -207,8 +219,17 @@ describe('contrato: trabajador con enlace y ETT con sesión, en orden', () => {
     expect(early.status).toBe(409);
     expect(early.body.error.code).toBe('firma_fuera_de_orden');
     const t = process.env.TEST_SIGN_TOKEN!;
+    // Sin abrir el documento en esta sesión, no se firma (F5).
+    const blind = await pub('POST', t, '/sign', { acceptedText: acceptance, documentSha256: docSha });
+    expect(blind.status).toBe(409);
+    expect(blind.body.error.message).toContain('Abre el documento');
     const doc = await pub('GET', t, '/document');
-    expect(doc.body).toMatchObject({ sha256: docSha, expiresIn: 300 });
+    expect(doc.body).toMatchObject({ sha256: docSha, expiresIn: 300, signed: false });
+    // Para verlo en línea, sin descargar (F1); otra URL para descargarlo.
+    expect(doc.body.url).not.toContain('download=');
+    expect(doc.body.downloadUrl).toContain('download=');
+    // Con el mismo enlace en otro navegador no se firma.
+    expect((await pub('POST', t, '/sign', { acceptedText: acceptance, documentSha256: docSha }, { noSession: true })).status).toBe(409);
     expect((await pub('POST', t, '/sign', { acceptedText: 'Acepto', documentSha256: docSha })).status).toBe(422);
     const signed = await pub('POST', t, '/sign', { acceptedText: acceptance, documentSha256: docSha });
     expect(signed.status).toBe(200);
@@ -255,12 +276,24 @@ describe('CPD: contacto del cliente con enlace', () => {
   let cpdDoc: { id: string; storagePath: string };
 
   it('pendiente de firma en el expediente; enlace caducado', async () => {
-    cpdDoc = await upload('request', requestId, 'request_cpd_signed', 'CPD ficticio.pdf');
+    // El CPD se firma solo sobre el documento de tipo CPD (F6), no sobre el CPD previo ni otros.
+    const other = await upload('request', requestId, 'request_pre_cpd', 'CPD previo ficticio.pdf');
+    const wrong = await call('POST', '/v1/signature-requests', {
+      token: admin, body: { documentId: other.id, kind: 'cpd', signers: [{ role: 'client', clientContactId: CONTACT }] } });
+    expect(wrong.status).toBe(422);
+    expect(wrong.body.error.message).toContain('Contrato de puesta a disposición');
+    cpdDoc = await upload('request', requestId, 'request_cpd', 'CPD ficticio.pdf');
     const res = await call('POST', '/v1/signature-requests', {
       token: admin, body: { documentId: cpdDoc.id, kind: 'cpd', signers: [{ role: 'client', clientContactId: CONTACT }, { role: 'ett' }] } });
     expect(res.status).toBe(201);
     cpdId = res.body.id;
     clientSigner = res.body.signers[0].id;
+    expect(res.body.warnings).toEqual([]);
+    // Si un expediente empieza fuera del periodo de la petición, avisa.
+    await call('PATCH', `/v1/hiring-files/${fileId}`, { token: admin, body: { startDate: day(100) } });
+    const warned = await call('GET', `/v1/signature-requests/${cpdId}`, { token: admin });
+    expect(warned.body.warnings).toEqual([expect.stringContaining('Persona Ficticia Firma')]);
+    await call('PATCH', `/v1/hiring-files/${fileId}`, { token: admin, body: { startDate: day(20) } });
     const file = (await call('GET', `/v1/hiring-files/${fileId}`, { token: admin })).body;
     expect(file.steps.find((s: { id: string }) => s.id === 'cpd').issues.map((i: { code: string }) => i.code)).toContain('cpd_signature_pending');
     const link = await call('POST', `/v1/signature-signers/${clientSigner}/link`, { token: admin });
@@ -276,6 +309,7 @@ describe('CPD: contacto del cliente con enlace', () => {
     const t = token(link.body.url);
     expect((await pub('POST', t, '/verify', { code: CONTACT_DOC.slice(-4) })).status).toBe(200);
     const view = await pub('GET', t);
+    await pub('GET', t, '/document');
     // Alguien sustituye el fichero en Storage.
     const replaced = await fetch(`${process.env.STORAGE_URL}/object/documents/${cpdDoc.storagePath}`, {
       method: 'PUT', headers: { Authorization: `Bearer ${process.env.SUPABASE_SERVICE_ROLE_KEY}`, 'Content-Type': 'application/pdf', 'x-upsert': 'true' },

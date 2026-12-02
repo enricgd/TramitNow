@@ -81,7 +81,7 @@ beforeAll(async () => {
   `;
   await adminSql`
     insert into public.clients (id, tenant_id, company_id, branch_id, code, legal_name, tax_id, sector_code, default_agreement_id)
-    values (${CLIENT}, ${T.A}, ${COMPANY.A1}, ${BRANCH.A1}, 'TEST-PET-1', 'Cliente Ficticio de Peticiones, S.L.', 'B00000005', '52', ${AGREEMENT})
+    values (${CLIENT}, ${T.A}, ${COMPANY.A1}, ${BRANCH.A1}, 'TEST-PET-1', 'Cliente Ficticio de Peticiones, S.L.', 'B00000059', '52', ${AGREEMENT})
   `;
   await adminSql`
     insert into public.client_contacts (id, tenant_id, client_id, name, position, email, is_quote_recipient, signs_cpds, document_type, document_number)
@@ -106,10 +106,14 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  const paths = await adminSql<{ path: string }[]>`
-    delete from public.documents where tenant_id = ${T.A} and (entity_type = 'request' or entity_id = ${quoteId ?? null})
-    returning storage_path as path
-  `;
+  // El CPD es de conservación obligatoria: en la limpieza de los datos de prueba se salta el trigger.
+  const paths = await adminSql.begin(async (tx) => {
+    await tx`set local session_replication_role = replica`;
+    return tx<{ path: string }[]>`
+      delete from public.documents where tenant_id = ${T.A} and (entity_type = 'request' or entity_id = ${quoteId ?? null})
+      returning storage_path as path
+    `;
+  }) as { path: string }[];
   await Promise.all(
     paths.map(({ path }) =>
       fetch(`${process.env.STORAGE_URL}/object/documents`, {
@@ -144,7 +148,7 @@ describe('crear peticiones', () => {
     const res = await call('GET', '/v1/request-sources?q=peticiones', { token: seleccion });
     expect(res.status).toBe(200);
     const row = res.body.data.find((s: { quoteId: string }) => s.quoteId === quoteId);
-    expect(row).toMatchObject({ people: 4, peopleInRequests: 0, peopleWithoutRequest: 4, clientTaxId: 'B00000005' });
+    expect(row).toMatchObject({ people: 4, peopleInRequests: 0, peopleWithoutRequest: 4, clientTaxId: 'B00000059' });
     expect(row.positions).toEqual([expect.objectContaining({ quotePositionId: positionId, people: 4, rateHour: 22, requests: [] })]);
     // Ve el presupuesto aceptado (para elegir el puesto), sin los costes.
     const quote = await call('GET', `/v1/quotes/${quoteId}`, { token: seleccion });
@@ -171,6 +175,8 @@ describe('crear peticiones', () => {
     });
     expect(res.status).toBe(201);
     requestId = res.body.id;
+    // El cliente solo tiene un centro: la petición lo hereda (B4).
+    expect(res.body.clientCenterId).toBe(CENTER);
     expect(res.body.code).toMatch(/^PET\d{4}-\d{5}$/);
     expect(res.body).toMatchObject({
       status: 'new', positionName: 'Mozo de almacén', positionsCount: 3, branchId: BRANCH.A1, responsibleUserId: USER.selA,
@@ -261,7 +267,7 @@ describe('CPD previo', () => {
     expect(res.status).toBe(409);
     expect(res.body.error.code).toBe('cpd_incompleto');
     expect(res.body.error.details.map((d: { path: string }) => d.path)).toEqual(
-      expect.arrayContaining(['useCase', 'clientCenterId', 'risks', 'ettAuthorization', 'ettRepresentative']),
+      expect.arrayContaining(['useCase', 'risks', 'ettAuthorization', 'ettRepresentative']),
     );
     const sent = await call('POST', `/v1/requests/${requestId}/pre-cpd/sent`, { token: seleccion, body: {} });
     expect(sent.status).toBe(409);
@@ -308,6 +314,16 @@ describe('CPD previo', () => {
     expect(file.subarray(0, 5).toString()).toBe('%PDF-');
     const after = await call('GET', `/v1/requests/${requestId}`, { token: seleccion });
     expect(after.body.preCpd).toMatchObject({ status: 'generated', outdated: false, documentId: res.body.documentId });
+    // Jornada dentro de los límites y salario por encima del SMI (L3, L4): solo avisan.
+    expect(after.body.scheduleCheck).toMatchObject({ ok: true, maxDailyHours: 9, maxWeeklyHours: 40, issues: [] });
+    expect(after.body.preCpd.checks.find((c: { code: string }) => c.code === 'minimum_wage')).toMatchObject({ ok: true, blocking: false });
+    // El CPD para firmar (F6, L2): mismo contenido, tipo request_cpd; no cambia el CPD previo.
+    const cpd = await call('POST', `/v1/requests/${requestId}/cpd`, { token: seleccion });
+    expect(cpd.status).toBe(201);
+    const [type] = await adminSql<{ code: string }[]>`
+      select t.code from public.documents d join public.catalog_items t on t.id = d.type_id where d.id = ${cpd.body.documentId}`;
+    expect(type!.code).toBe('request_cpd');
+    expect((await call('GET', `/v1/requests/${requestId}`, { token: seleccion })).body.preCpd.documentId).toBe(res.body.documentId);
   });
 
   it('enviado y revisado a mano; si cambia algo, queda desactualizado', async () => {
@@ -375,6 +391,18 @@ describe('duplicar, permisos y aislamiento', () => {
     expect(res.body.id).not.toBe(requestId);
     const rows = (await call('GET', '/v1/requests?limit=200', { token: seleccion })).body.data;
     expect(rows.find((r: { id: string }) => r.id === res.body.id).clientCenterName).toBe('Nave ficticia 1');
+  });
+
+  it('una jornada de 14,5 h al día y 72,5 a la semana avisa (L3)', async () => {
+    const long = await call('POST', '/v1/requests', {
+      token: seleccion, body: { quotePositionId: positionId, positionsCount: 1, startDate: '2026-12-01',
+        schedule: [1, 2, 3, 4, 5].map((weekday) => ({ weekday, working: true, start: '06:00', end: '21:00', breakMinutes: 30 })) },
+    });
+    expect(long.body.scheduleCheck.ok).toBe(false);
+    expect(long.body.scheduleCheck.issues.map((i: { code: string }) => i.code)).toEqual(
+      ['daily_hours', 'daily_hours', 'daily_hours', 'daily_hours', 'daily_hours', 'weekly_hours']);
+    expect(long.body.preCpd.checks.find((c: { code: string }) => c.code === 'working_time')).toMatchObject({ ok: false, blocking: false });
+    await call('PATCH', `/v1/requests/${long.body.id}`, { token: seleccion, body: { status: 'cancelled', cancelReason: 'Prueba de jornada' } });
   });
 
   it('otra ETT no la ve y sin requests.manage no se escribe', async () => {

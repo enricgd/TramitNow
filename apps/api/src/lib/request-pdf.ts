@@ -54,6 +54,10 @@ export interface PreCpdData {
   grossSalaryHour: number | null;
   rateHour: number | null;
   extras: { name: string; salaryHour: number | null; rateHour: number | null; print: boolean }[];
+  /** cpd: el contrato de puesta a disposición para firmar; pre: el CPD previo informativo. */
+  mode?: 'pre' | 'cpd';
+  /** Retribución del puesto en la empresa usuaria (art. 11.1 de la Ley 14/1994). */
+  retribution?: { salaryHour: number | null; vacationHour: number | null; agreementMinimumSalaryHour: number | null };
 }
 
 const WEEKDAYS = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado', 'Domingo'];
@@ -78,9 +82,11 @@ export async function renderPreCpdPdf(d: PreCpdData): Promise<Uint8Array> {
     w.text(value, { size: 10, gap: 3 });
   };
 
-  w.text('Condiciones de la puesta a disposición', { size: 15, bold: true });
-  w.text(`CPD previo · petición ${d.code} · presupuesto ${d.quote.code} v${d.quote.versionNumber}`, { size: 9.5, color: MUTED });
-  w.text('Documento informativo previo al contrato de puesta a disposición de cada persona.', { size: 9, color: MUTED, gap: 6 });
+  const cpd = d.mode === 'cpd';
+  w.text(cpd ? 'Contrato de puesta a disposición' : 'Condiciones de la puesta a disposición', { size: 15, bold: true });
+  w.text(`${cpd ? 'CPD' : 'CPD previo'} · petición ${d.code} · presupuesto ${d.quote.code} v${d.quote.versionNumber}`, { size: 9.5, color: MUTED });
+  w.text(cpd ? 'Contrato de puesta a disposición entre la empresa de trabajo temporal y la empresa usuaria (art. 6 de la Ley 14/1994).'
+    : 'Documento informativo previo al contrato de puesta a disposición de cada persona.', { size: 9, color: MUTED, gap: 6 });
 
   section('Empresa de trabajo temporal');
   const auth = d.ett.authorizationNumber
@@ -125,6 +131,23 @@ export async function renderPreCpdPdf(d: PreCpdData): Promise<Uint8Array> {
       day.working ? day.end ?? '' : '',
       day.working ? `${horas(day.hours)} h${day.breakMinutes ? ` (descanso ${day.breakMinutes} min)` : ''}` : '',
     ], widths);
+  }
+
+  section('Retribución del puesto en la empresa usuaria (art. 11.1 de la Ley 14/1994)');
+  const r = d.retribution;
+  field('Convenio aplicable en la empresa usuaria', d.collectiveAgreementName ?? 'No consta');
+  field('Grupo, categoría y nivel', [d.categoryName, d.level ? `nivel ${d.level}` : null].filter(Boolean).join(' · ') || 'No consta');
+  if (r) {
+    const parts = [
+      r.salaryHour !== null ? `salario ${euro(r.salaryHour)}/h (con las pagas extraordinarias prorrateadas)` : null,
+      r.vacationHour !== null ? `vacaciones ${euro(r.vacationHour)}/h` : null,
+      d.grossSalaryHour !== null ? `total bruto ${euro(d.grossSalaryHour)}/h` : null,
+    ].filter(Boolean);
+    if (parts.length) field('Retribución total por hora ordinaria', parts.join(' · '));
+    if (r.agreementMinimumSalaryHour !== null) field('Mínimo del convenio para el puesto', `${euro(r.agreementMinimumSalaryHour)}/h`);
+    if (d.grossSalaryHour !== null && d.weeklyHours > 0) {
+      field('Retribución bruta semanal orientativa', `${euro(d.grossSalaryHour * d.weeklyHours)} (${horas(d.weeklyHours)} h a la semana)`);
+    }
   }
 
   section('Retribución y precio');
