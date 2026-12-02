@@ -32,11 +32,15 @@ const newClient = (token: string, body: Record<string, unknown>) =>
 
 describe('clientes', () => {
   it('admin crea un cliente, con el NIF normalizado y único por sociedad', async () => {
-    const created = await newClient(admin, { code: 'TEST-1', legalName: 'Cliente Ficticio Uno, S.L.', taxId: 'b-0000 0011' });
+    const created = await newClient(admin, { code: 'TEST-1', legalName: 'Cliente Ficticio Uno, S.L.', taxId: 'b-0000 0117' });
     expect(created.status).toBe(201);
-    expect(created.body).toMatchObject({ taxId: 'B00000011', taxIdType: 'nif', status: 'active', blocked: false });
+    expect(created.body).toMatchObject({ taxId: 'B00000117', taxIdType: 'nif', status: 'active', blocked: false });
 
-    const duplicate = await newClient(admin, { code: 'TEST-2', legalName: 'Otro', taxId: 'B00000011' });
+    // NIF con el dígito de control mal (B6).
+    const bad = await newClient(admin, { code: 'TEST-2', legalName: 'Otro', taxId: 'B00000118' });
+    expect(bad.status).toBe(422);
+    expect(bad.body.error.message).toContain('no es válido');
+    const duplicate = await newClient(admin, { code: 'TEST-2', legalName: 'Otro', taxId: 'B00000117' });
     expect(duplicate.status).toBe(409);
     expect(duplicate.body.error.message).toBe('Ya existe un cliente con ese NIF en la sociedad');
   });
@@ -45,7 +49,7 @@ describe('clientes', () => {
     await newClient(admin, { code: 'TEST-P', legalName: 'Prospecto Ficticio', status: 'prospect', branchId: BRANCH.A2 });
     const prospects = await call('GET', '/v1/clients?status=prospect&q=ficticio', { token: admin });
     expect(prospects.body.data.map((c: { code: string }) => c.code)).toEqual(['TEST-P']);
-    const byTaxId = await call('GET', '/v1/clients?q=B00000011', { token: admin });
+    const byTaxId = await call('GET', '/v1/clients?q=B00000117', { token: admin });
     expect(byTaxId.body.pagination.total).toBe(1);
   });
 

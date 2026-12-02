@@ -6,11 +6,11 @@ select plan(26);
 -- Datos de prueba propios, como postgres. Ficticios.
 insert into public.clients (id, tenant_id, company_id, branch_id, code, legal_name, tax_id) values
   ('80000000-0000-0000-0000-0000000000a1', '10000000-0000-0000-0000-00000000000a', '20000000-0000-0000-0000-0000000000a1',
-   '30000000-0000-0000-0000-0000000000a1', 'C1', 'Cliente Ficticio A1, S.L.', 'B00000001'),
+   '30000000-0000-0000-0000-0000000000a1', 'C1', 'Cliente Ficticio A1, S.L.', 'B00000018'),
   ('80000000-0000-0000-0000-0000000000a2', '10000000-0000-0000-0000-00000000000a', '20000000-0000-0000-0000-0000000000a1',
-   '30000000-0000-0000-0000-0000000000a2', 'C2', 'Cliente Ficticio A2, S.L.', 'B00000002'),
+   '30000000-0000-0000-0000-0000000000a2', 'C2', 'Cliente Ficticio A2, S.L.', 'B00000026'),
   ('80000000-0000-0000-0000-0000000000b1', '10000000-0000-0000-0000-00000000000b', '20000000-0000-0000-0000-0000000000b1',
-   '30000000-0000-0000-0000-0000000000b1', 'C1', 'Cliente Ficticio B, S.L.', 'B00000001');
+   '30000000-0000-0000-0000-0000000000b1', 'C1', 'Cliente Ficticio B, S.L.', 'B00000018');
 
 insert into public.client_centers (id, tenant_id, client_id, branch_id, code, name, ccc) values
   ('81000000-0000-0000-0000-0000000000a1', '10000000-0000-0000-0000-00000000000a', '80000000-0000-0000-0000-0000000000a1',
@@ -104,7 +104,7 @@ reset role;
 -- ---------------------------------------------------------------------------
 select throws_ok(
   $$ insert into public.clients (tenant_id, company_id, branch_id, code, legal_name, tax_id)
-     values ('10000000-0000-0000-0000-00000000000a', '20000000-0000-0000-0000-0000000000a1', '30000000-0000-0000-0000-0000000000a1', 'C9', 'Duplicado', 'B00000001') $$,
+     values ('10000000-0000-0000-0000-00000000000a', '20000000-0000-0000-0000-0000000000a1', '30000000-0000-0000-0000-0000000000a1', 'C9', 'Duplicado', 'B00000018') $$,
   '23505', null, 'NIF único por sociedad');
 select throws_ok(
   $$ insert into public.client_contacts (tenant_id, client_id, name, document_type, document_number)

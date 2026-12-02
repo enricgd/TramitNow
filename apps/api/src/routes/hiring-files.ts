@@ -10,7 +10,7 @@ import { createRoute, z } from '@hono/zod-openapi';
 import { type TenantContext, withTenant } from '../lib/context.js';
 import { type Tx, likePattern } from '../lib/db.js';
 import { ApiError, forbidden, notFound } from '../lib/errors.js';
-import { type ContractInput, STEPS, type StepId, art8Issues, fileStatus } from '../lib/hiring.js';
+import { type ContractInput, STEPS, type StepId, art8Issues, contrataDue, fileStatus } from '../lib/hiring.js';
 import { Art8Schema, IssueSchema, loadArt8 } from '../lib/hiring-data.js';
 import {
   IdParams,
@@ -192,6 +192,7 @@ const FacetsSchema = z
     cancelled: z.number().int(),
     missingByStep: z.record(StepIdSchema, z.number().int()).openapi({ description: 'Abiertos con el paso sin hacer' }),
     startingSoonNotReady: z.number().int().openapi({ description: 'Empiezan en 7 días o menos y no están listos' }),
+    cpdUnsigned: z.number().int().openapi({ description: 'Abiertos sin el CPD firmado (a mano o en la app); no cuenta las declaraciones del art. 8' }),
   })
   .openapi('HiringFileFacets');
 
@@ -341,8 +342,8 @@ async function loadSignatures(tx: Tx, tenantId: string, requestIds: string[]) {
 }
 
 async function compute(tx: Tx, tenantId: string, rows: FileRow[]) {
-  const [settings] = await tx<{ contractCommunicationDays: number; basicCopyDays: number }[]>`
-    select contract_communication_days, basic_copy_days from public.tenants where id = ${tenantId}
+  const [settings] = await tx<{ contractCommunicationDays: number; basicCopyDays: number; contractCommunicationDayKind: 'calendar' | 'business' }[]>`
+    select contract_communication_days, basic_copy_days, contract_communication_day_kind from public.tenants where id = ${tenantId}
   `;
   const art8 = await loadArt8(tx, tenantId, [...new Set(rows.map((r) => r.requestId))]);
   const contracts = await loadContracts(tx, tenantId, rows.map((r) => r.id));
@@ -435,7 +436,7 @@ function presentFile(x: Computed): HiringFileOut {
       id: k.id, kind: k.kind as 'production' | 'substitution', contractKey: k.contractKey, contractKeyName: k.contractKeyName,
       startDate: k.startDate, endDate: k.endDate, substitutionReason: k.substitutionReason, signedAt: k.signedAt, documentId: k.documentId,
       contrataCommunicatedAt: k.contrataCommunicatedAt, contrataReference: k.contrataReference, contrataDocumentId: k.contrataDocumentId,
-      contrataDueDate: addDays(k.startDate, x.settings.contractCommunicationDays), basicCopyDeliveredAt: k.basicCopyDeliveredAt,
+      contrataDueDate: contrataDue(k.startDate, x.settings), basicCopyDeliveredAt: k.basicCopyDeliveredAt,
       basicCopyDocumentId: k.basicCopyDocumentId, basicCopyDueDate: k.signedAt ? addDays(k.signedAt, x.settings.basicCopyDays) : null,
       status: k.status, cancelReason: k.cancelReason, notes: k.notes, createdByName: k.createdByName, createdAt: k.createdAt,
     })),
@@ -445,8 +446,9 @@ function presentFile(x: Computed): HiringFileOut {
     })),
     cpd: {
       preCpdStatus: r.preCpdStatus,
-      signedAt: r.cpdSignedAt,
-      signedDocumentId: r.cpdSignedDocumentId,
+      // La misma regla que el paso: registrado a mano o firmado en la app.
+      signedAt: r.cpdSignedAt ?? x.signatures.find((sg) => sg.kind === 'cpd' && sg.status === 'signed')?.completedAt ?? null,
+      signedDocumentId: r.cpdSignedDocumentId ?? x.signatures.find((sg) => sg.kind === 'cpd' && sg.status === 'signed')?.signedDocumentId ?? null,
       art8: {
         clientIsEtt: x.art8.clientIsEtt, hazardousWork: x.art8.hazardousWork, hazardousException: x.art8.hazardousException,
         declarations: { strike: x.art8.strike, downsizedPositions: x.art8.downsizedPositions }, history: x.art8.history,
@@ -506,6 +508,36 @@ function checkContract(body: { kind?: string; contractKey?: string; startDate?: 
   if (issues.length) throw new ApiError(422, 'validacion', 'Revisa los datos del contrato', issues);
 }
 
+/** Reglas sobre el contrato completo (L7): Contrat@, copia básica y duración máxima del art. 15.2 ET. */
+async function checkContractRules(tx: Tx, tenantId: string, kind: string, m: {
+  startDate: string; endDate: string | null; signedAt: string | null; contrataCommunicatedAt: string | null;
+  contrataReference: string | null; basicCopyDeliveredAt: string | null;
+}) {
+  const issues: { path: string; message: string }[] = [];
+  const now = today();
+  if (m.contrataCommunicatedAt && m.contrataCommunicatedAt > now) {
+    issues.push({ path: 'contrataCommunicatedAt', message: 'La comunicación a Contrat@ no puede tener fecha futura' });
+  }
+  if (m.contrataReference && !m.contrataCommunicatedAt) {
+    issues.push({ path: 'contrataCommunicatedAt', message: 'Con la referencia de Contrat@, indica también la fecha de la comunicación' });
+  }
+  if (m.basicCopyDeliveredAt) {
+    if (!m.signedAt) issues.push({ path: 'basicCopyDeliveredAt', message: 'La copia básica se entrega del contrato ya firmado' });
+    else if (m.basicCopyDeliveredAt < m.signedAt) issues.push({ path: 'basicCopyDeliveredAt', message: 'La copia básica no puede ser anterior a la firma del contrato' });
+    if (m.basicCopyDeliveredAt > now) issues.push({ path: 'basicCopyDeliveredAt', message: 'La entrega de la copia básica no puede tener fecha futura' });
+  }
+  if (kind === 'production' && m.endDate) {
+    const [t] = await tx<{ months: number }[]>`select production_contract_max_months as months from public.tenants where id = ${tenantId}`;
+    const limit = new Date(`${m.startDate}T00:00:00Z`);
+    limit.setUTCMonth(limit.getUTCMonth() + t!.months);
+    limit.setUTCDate(limit.getUTCDate() - 1);
+    if (m.endDate > limit.toISOString().slice(0, 10)) {
+      issues.push({ path: 'endDate', message: `El contrato por circunstancias de la producción dura como máximo ${t!.months} meses (art. 15.2 ET o convenio): hasta el ${limit.toISOString().slice(0, 10).split('-').reverse().join('/')}` });
+    }
+  }
+  if (issues.length) throw new ApiError(422, 'validacion', 'Revisa los datos del contrato', issues);
+}
+
 // ---------------------------------------------------------------------------
 // Rutas
 // ---------------------------------------------------------------------------
@@ -545,9 +577,11 @@ export const hiringFiles = createRouter()
         if (q.startFrom) conds.push(tx`f.start_date >= ${q.startFrom}`);
         if (q.startTo) conds.push(tx`f.start_date <= ${q.startTo}`);
         if (q.q) {
-          const like = likePattern(q.q);
-          conds.push(tx`(c.first_name || ' ' || coalesce(c.last_name, '') ilike ${like} or c.code ilike ${like}
-                         or r.code ilike ${like} or cl.legal_name ilike ${like} or r.position_name ilike ${like})`);
+          // Sin distinguir acentos ni mayúsculas («garcia» encuentra «García»).
+          const like = likePattern(q.q.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase());
+          conds.push(tx`(private.search_norm(c.first_name || ' ' || coalesce(c.last_name, '')) like ${like}
+                         or private.search_norm(c.code) like ${like} or private.search_norm(r.code) like ${like}
+                         or private.search_norm(cl.legal_name) like ${like} or private.search_norm(r.position_name) like ${like})`);
         }
         const where = conds.reduce((acc, cond) => tx`${acc} and ${cond}`);
         const rows = await tx<FileRow[]>`
@@ -566,6 +600,7 @@ export const hiringFiles = createRouter()
           cancelled: all.length - open.length,
           missingByStep: Object.fromEntries(STEPS.map((id) => [id, open.filter((x) => x.status.steps.find((st) => st.id === id)!.state !== 'done').length])) as Record<StepId, number>,
           startingSoonNotReady: open.filter((x) => soon(x) && !x.status.ready).length,
+          cpdUnsigned: open.filter((x) => !x.row.cpdSignedAt && !x.signatures.some((sg) => sg.kind === 'cpd' && sg.status === 'signed')).length,
         };
         let list = q.state === 'all' ? all : q.state === 'cancelled' ? all.filter((x) => x.row.status === 'cancelled') : open;
         if (q.state === 'ready') list = list.filter((x) => x.status.ready);
@@ -681,6 +716,11 @@ export const hiringFiles = createRouter()
         const current = await loadOne(tx, ctx.tenantId, id);
         if (current.row.status === 'cancelled') throw new ApiError(409, 'conflicto', 'El expediente está cancelado');
         checkContract({ ...body, endDate: body.endDate ?? null, signedAt: body.signedAt ?? null, documentId: body.documentId ?? null }, body.kind);
+        await checkContractRules(tx, ctx.tenantId, body.kind, {
+          startDate: body.startDate, endDate: body.endDate ?? null, signedAt: body.signedAt ?? null,
+          contrataCommunicatedAt: body.contrataCommunicatedAt ?? null, contrataReference: body.contrataReference ?? null,
+          basicCopyDeliveredAt: body.basicCopyDeliveredAt ?? null,
+        });
         if (body.kind === 'substitution' && !body.substitutionReason) {
           throw new ApiError(422, 'validacion', 'El contrato de sustitución lleva la causa', [{ path: 'substitutionReason', message: 'Obligatorio' }]);
         }
@@ -712,6 +752,10 @@ export const hiringFiles = createRouter()
         const merged = { ...k, ...body };
         checkContract({ ...body, startDate: merged.startDate, endDate: merged.endDate,
           ...(body.signedAt !== undefined || body.documentId !== undefined ? { signedAt: merged.signedAt, documentId: merged.documentId } : {}) }, k.kind);
+        await checkContractRules(tx, ctx.tenantId, k.kind, {
+          startDate: merged.startDate, endDate: merged.endDate, signedAt: merged.signedAt, contrataCommunicatedAt: merged.contrataCommunicatedAt,
+          contrataReference: merged.contrataReference, basicCopyDeliveredAt: merged.basicCopyDeliveredAt,
+        });
         const keys = Object.keys(body);
         if (keys.length) {
           await tx`update public.employment_contracts set ${tx(body as never, ...(keys as never[]))} where tenant_id = ${ctx.tenantId} and id = ${id}`;

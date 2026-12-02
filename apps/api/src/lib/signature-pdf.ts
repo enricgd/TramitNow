@@ -43,6 +43,9 @@ const METHODS = {
   id_document_last4: 'Enlace de un solo uso y confirmación de los 4 últimos caracteres del documento de identidad',
   session: 'Sesión de usuario en TramitNOW',
 } as const;
+const CHANNELS: Record<string, string> = {
+  whatsapp: 'WhatsApp', email: 'Correo electrónico', sms: 'SMS', copy: 'Enlace copiado', other: 'Otro',
+};
 const madrid = (iso: string) =>
   new Date(iso).toLocaleString('es-ES', { timeZone: 'Europe/Madrid', dateStyle: 'short', timeStyle: 'medium' }) + ' (hora de Madrid)';
 
@@ -70,7 +73,7 @@ export const simpleProvider: SignatureProvider = {
       w.text(`${i + 1}. ${ROLES[s.role]}: ${s.name}`, { size: 11, bold: true, gap: 2 });
       field('Fecha y hora de la firma (servidor)', madrid(s.signedAt));
       field('Identificación', METHODS[s.method] + (s.actorName ? ` (${s.actorName})` : ''));
-      if (s.channel) field('Canal de envío del enlace', s.channel);
+      if (s.channel) field('Canal de envío del enlace', CHANNELS[s.channel] ?? s.channel);
       field('Dirección IP y navegador', [s.ip ?? 'no consta', s.userAgent ?? 'no consta'].join(' · '));
       field('Texto aceptado', s.acceptedText);
     });

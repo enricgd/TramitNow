@@ -8,7 +8,7 @@ select pg_temp.login('a0000000-0000-0000-0000-000000000001');
 
 insert into public.clients (id, tenant_id, company_id, branch_id, code, legal_name, tax_id) values
   ('80000000-0000-0000-0000-0000000000a1', '10000000-0000-0000-0000-00000000000a', '20000000-0000-0000-0000-0000000000a1',
-   '30000000-0000-0000-0000-0000000000a1', 'C1', 'Cliente Ficticio A1, S.L.', 'B00000001');
+   '30000000-0000-0000-0000-0000000000a1', 'C1', 'Cliente Ficticio A1, S.L.', 'B00000018');
 insert into public.client_centers (id, tenant_id, client_id, branch_id, code, name) values
   ('81000000-0000-0000-0000-0000000000a1', '10000000-0000-0000-0000-00000000000a', '80000000-0000-0000-0000-0000000000a1',
    '30000000-0000-0000-0000-0000000000a1', 'CT1', 'Almacén ficticio');
@@ -18,7 +18,7 @@ insert into public.client_contacts (id, tenant_id, client_id, name, email) value
 insert into public.client_billing_profiles (tenant_id, client_id, iban, payment_term_days) values
   ('10000000-0000-0000-0000-00000000000a', '80000000-0000-0000-0000-0000000000a1', 'ES0000000000000000000000', 30);
 
-update public.clients set trade_name = 'Ficticio', tax_id = 'B00000009' where id = '80000000-0000-0000-0000-0000000000a1';
+update public.clients set trade_name = 'Ficticio', tax_id = 'B00000091' where id = '80000000-0000-0000-0000-0000000000a1';
 update public.clients set updated_at = now() where id = '80000000-0000-0000-0000-0000000000a1';
 update public.client_billing_profiles set iban = 'ES9900000000000000000000', payment_term_days = 45
   where client_id = '80000000-0000-0000-0000-0000000000a1';

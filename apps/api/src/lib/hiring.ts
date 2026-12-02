@@ -114,7 +114,7 @@ export interface FileInput {
     ppeDeliveredAt: string | null;
   };
   ss: { date: string | null; document: boolean };
-  settings: { contractCommunicationDays: number; basicCopyDays: number };
+  settings: { contractCommunicationDays: number; basicCopyDays: number; contractCommunicationDayKind?: 'calendar' | 'business' };
 }
 
 export interface Step {
@@ -144,6 +144,20 @@ const addDays = (iso: string, days: number) => {
   d.setUTCDate(d.getUTCDate() + days);
   return d.toISOString().slice(0, 10);
 };
+/** Días hábiles (lunes a viernes; sin festivos de momento [verificar]). */
+const addBusinessDays = (iso: string, days: number) => {
+  const d = new Date(`${iso}T00:00:00Z`);
+  let left = days;
+  while (left > 0) {
+    d.setUTCDate(d.getUTCDate() + 1);
+    const wd = d.getUTCDay();
+    if (wd !== 0 && wd !== 6) left--;
+  }
+  return d.toISOString().slice(0, 10);
+};
+/** Fecha límite de la comunicación a Contrat@ desde el inicio del contrato. */
+export const contrataDue = (start: string, s: FileInput['settings']) =>
+  s.contractCommunicationDayKind === 'business' ? addBusinessDays(start, s.contractCommunicationDays) : addDays(start, s.contractCommunicationDays);
 const fmt = (iso: string) => iso.split('-').reverse().join('/');
 
 function stateOf(issues: Issue[], progress: boolean, warningsArePending: boolean): StepState {
@@ -204,7 +218,7 @@ export function fileStatus(f: FileInput): FileStatus {
   }
   for (const c of active) {
     if (!c.contrataCommunicatedAt) {
-      const due = addDays(c.startDate, f.settings.contractCommunicationDays);
+      const due = contrataDue(c.startDate, f.settings);
       contract.push({ code: due < f.today ? 'contrata_overdue' : 'contrata_pending', severity: 'warning', dueDate: due,
         message: due < f.today ? `Comunicación a Contrat@ vencida el ${fmt(due)}` : `Comunicar a Contrat@ antes del ${fmt(due)}` });
     }
