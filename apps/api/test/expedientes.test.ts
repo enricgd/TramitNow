@@ -119,8 +119,19 @@ describe('apertura y estado', () => {
     expect(step(row, 'documentation').issues.every((i) => i.severity === 'warning')).toBe(true);
     expect(codes(row, 'cpd')).toEqual(['strike_undeclared', 'downsized_positions_undeclared', 'cpd_not_signed']);
     expect(row.nextTask).toMatchObject({ step: 'cpd', code: 'strike_undeclared', severity: 'required' });
-    expect(list.body.facets).toMatchObject({ total: 1, ready: 0, pending: 1, blocked: 0, complete: 0, cancelled: 0,
+    expect(list.body.facets).toMatchObject({ total: 1, ready: 0, pending: 1, blocked: 0, complete: 0, cancelled: 0, cpdUnsigned: 1,
       missingByStep: { documentation: 1, cpd: 1, contract: 1, prl: 1, ss_registration: 1 } });
+    // Búsqueda sin acentos ni mayúsculas (B8).
+    const found = await call('GET', `/v1/hiring-files?q=${encodeURIComponent('FICTÍCIA expediente')}`, { token: admin });
+    expect(found.body.data.map((r: { id: string }) => r.id)).toContain(fileId);
+    // La persona confirmada deja de estar disponible (B3); la petición sigue con una plaza por cubrir.
+    const cand = await call('GET', `/v1/candidates/${candidateId}`, { token: admin });
+    expect(cand.body.status).toBe('unavailable');
+    expect((await call('GET', `/v1/requests/${requestId}`, { token: admin })).body.status).not.toBe('covered');
+    // Y no se inscribe dos veces en la misma petición.
+    const again = await call('POST', '/v1/applications', { token: seleccion, body: { candidateId, requestId, origin: 'applied' } });
+    expect(again.status).toBe(409);
+    expect(again.body.error.message).toContain('ya tiene una candidatura');
   });
 
   it('Selección ve y lleva la documentación, pero no registra la PRL ni el alta', async () => {
@@ -179,6 +190,13 @@ describe('contrato, PRL y alta', () => {
     const bad = await call('POST', `/v1/hiring-files/${fileId}/contracts`, {
       token: admin, body: { kind: 'production', contractKey: '410', startDate: START, endDate: day(120) } });
     expect(bad.status).toBe(422);
+    // L7: duración máxima (6 meses), Contrat@ sin fecha futura y con fecha si hay referencia, copia básica del contrato firmado.
+    const rules = async (extra: Record<string, unknown>) => (await call('POST', `/v1/hiring-files/${fileId}/contracts`, {
+      token: admin, body: { kind: 'production', contractKey: '402', startDate: START, endDate: day(120), ...extra } })).body;
+    expect((await rules({ endDate: day(14 + 200) })).error.details[0]).toMatchObject({ path: 'endDate' });
+    expect((await rules({ contrataCommunicatedAt: day(2) })).error.details[0]).toMatchObject({ path: 'contrataCommunicatedAt' });
+    expect((await rules({ contrataReference: 'REF-1' })).error.details[0]).toMatchObject({ path: 'contrataCommunicatedAt' });
+    expect((await rules({ basicCopyDeliveredAt: day(0) })).error.details[0]).toMatchObject({ path: 'basicCopyDeliveredAt' });
     const unsigned = await call('POST', `/v1/hiring-files/${fileId}/contracts`, {
       token: admin, body: { kind: 'production', contractKey: '402', startDate: START, endDate: day(120) } });
     expect(unsigned.status).toBe(201);

@@ -228,6 +228,17 @@ describe('envío y margen mínimo', () => {
     expect(res.body.error.details.map((d: { path: string }) => d.path)).toEqual(['positions.0.hourlyRate']);
   });
 
+  it('las condiciones se guardan y se leen igual (B1); tarifa 0 no (B6)', async () => {
+    const body = { modality: 'Cesión de personal por horas', conditions: 'Facturación mensual por horas reales', replacementGuarantee: '24 horas',
+      commercialNotes: 'Notas ficticias', durationMonths: 3, expectedStartDate: '2027-01-11' };
+    const upd = await call('PATCH', `/v1/quote-versions/${versionId}`, { token: commercial, body });
+    expect(upd.status).toBe(200);
+    const read = await call('GET', `/v1/quote-versions/${versionId}`, { token: commercial });
+    expect(read.body).toMatchObject(body);
+    const zero = await call('PATCH', `/v1/quote-positions/${positionId}`, { token: commercial, body: { hourlyRate: 0 } });
+    expect(zero.status).toBe(400);
+  });
+
   it('con el margen por debajo del mínimo hace falta aprobación', async () => {
     const before = await call('GET', `/v1/quote-versions/${versionId}`, { token: admin });
     const cost = before.body.positions[0].calculation.costHour as number;
@@ -251,6 +262,15 @@ describe('envío y margen mínimo', () => {
     expect(req.body.approvalStatus).toBe('pending');
     const self = await call('POST', `/v1/quote-versions/${versionId}/approve`, { token: commercial, body: {} });
     expect(self.status).toBe(403);
+    // Quien pidió la aprobación y además puede aprobar, solo con el motivo (B6).
+    const setRequester = (user: string) => adminSql.begin(async (tx) => {
+      await tx`set local session_replication_role = replica`;
+      await tx`update public.quote_versions set approval_requested_by = ${user} where id = ${versionId}`;
+    });
+    await setRequester(USER.adminA);
+    const selfAdmin = await call('POST', `/v1/quote-versions/${versionId}/approve`, { token: admin, body: {} });
+    expect(selfAdmin.status).toBe(422);
+    await setRequester(COMMERCIAL);
     const ok = await call('POST', `/v1/quote-versions/${versionId}/approve`, { token: admin, body: {} });
     expect(ok.status).toBe(200);
     expect(ok.body).toMatchObject({ approvalStatus: 'approved', approvalRequestedByName: 'Comercial Ficticio' });

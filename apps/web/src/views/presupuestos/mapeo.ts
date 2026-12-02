@@ -44,7 +44,8 @@ const num = (v: Vacio): number | null => (v === '' || v === null || v === undefi
 const txt = (v: Vacio) => (v === null || v === undefined ? '' : v);
 
 // Listas fijas de la vista (CATALOGOS de PresupuestosView.jsx): lo que no está en ellas se guarda como texto («Otro»).
-const MODALIDADES = ['puesta_disposicion_estandar', 'pico_produccion', 'sustitucion_it', 'servicio_continuado', 'master_vendor'];
+// «On-Site / master vendor» ya no se ofrece (QA L8): un presupuesto antiguo con ella la enseña como modalidad propia.
+const MODALIDADES = ['puesta_disposicion_estandar', 'pico_produccion', 'sustitucion_it', 'servicio_continuado'];
 const GARANTIAS = ['garantia_4h', 'garantia_24h', 'garantia_48h', 'garantia_express_2h', 'sin_garantia'];
 const GRUPOS = ['g1', 'g2', 'g3', 'g4', 'g5'];
 const deLista = (valor: string | null, lista: string[]) => (!valor ? ['', ''] : lista.includes(valor) ? [valor, ''] : ['otro', valor]);
@@ -304,11 +305,12 @@ export function presupuestoVista(q: Quote, v: QuoteVersion, r: Resolver) {
   posiciones.forEach((p, i) => v.positions[i].calculation && delServidor.set(p, { conceptos, calculo: v.positions[i].calculation! }));
   const e = r.empresa(q.clientId);
   const c = r.contacto(v.contactId);
-  const [modalidad, modalidadCustom] = deLista(v.modality, MODALIDADES);
+  const [modalidad, modalidadCustom] = deLista(v.modality === 'master_vendor' ? 'Modelo On-Site / master vendor' : v.modality, MODALIDADES);
   const [garantiaSustitucion, garantiaSustitucionCustom] = deLista(v.replacementGuarantee, GARANTIAS);
   const iva = Object.entries(IVAS).find(([, n]) => n === Number(v.vatRate))?.[0];
   return {
     _id: q.id,
+    _companyId: q.companyId,
     _versionId: v.id,
     _clientIdGuardado: q.clientId,
     _editable: v.editable,

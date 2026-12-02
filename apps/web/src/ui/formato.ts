@@ -57,3 +57,8 @@ export function fechaHora(v: string | Date | null | undefined): string {
   if (Number.isNaN(d.getTime())) return String(v);
   return d.toLocaleString('es-ES', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 }
+
+/** AAAA-MM-DD de una fecha en la hora local (toISOString da la de UTC: de madrugada sería el día anterior). */
+export const isoLocal = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+/** Hoy, AAAA-MM-DD en la hora local. */
+export const hoyLocal = () => isoLocal(new Date());

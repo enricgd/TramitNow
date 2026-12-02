@@ -97,6 +97,7 @@ const catalogItems: CatalogItem[] = [
     ['hiring_contract', 'Contrato de trabajo firmado'], ['hiring_prl_training', 'Certificado de formación PRL'], ['hiring_health_fitness', 'Certificado de aptitud'],
     ['hiring_ppe_delivery', 'Entrega de EPI firmada'], ['hiring_ss_registration', 'Justificante de alta en la Seguridad Social'], ['hiring_contrata', 'Comunicación a Contrat@'],
     ['hiring_basic_copy', 'Copia básica del contrato'], ['request_cpd_signed', 'CPD firmado por la empresa usuaria'], ['request_client_declaration', 'Declaración de la empresa usuaria (art. 8)'],
+    ['request_cpd', 'Contrato de puesta a disposición (CPD) para firmar'],
   ] as const).map(([code, n], i) => ({ ...item(740 + i, 'document_type', n, code !== 'hiring_ppe_delivery'), code })),
 ];
 const catalogId = (type: CatalogItemType, name: string) => catalogItems.find((i) => i.type === type && i.name === name)!.id;
@@ -205,6 +206,17 @@ export function sembrarDocumentos(lista: Omit<StoredDocument, 'typeId' | 'typeNa
     const t = catalogItems.find((x) => x.code === tipoPorCodigo(d.notes ?? '')) ?? catalogItems.find((x) => x.name === 'Otro documento')!;
     documents.push({ ...d, notes: null, typeId: t.id, typeName: t.name, retentionRequired: t.retentionRequired });
   }
+}
+/** Documento generado por la app en la demo (sin fichero: la pantalla lo dice al descargarlo). */
+export function crearDocumentoDemo(entityType: StoredDocument['entityType'], entityId: string, code: string, name: string) {
+  const t = catalogItems.find((x) => x.code === code)!;
+  const created: StoredDocument = {
+    ...document(0, entityId, t.name, name, {}),
+    id: newId(), entityType, status: 'validated', expiresOn: null, visibleInPortal: false, notes: null, mimeType: 'application/pdf', sizeBytes: 0,
+    uploadedBy: DEMO_USER.id, uploadedByName: DEMO_USER.name, uploadedAt: new Date().toISOString(),
+  };
+  documents.unshift(created);
+  return created;
 }
 /** Documentos vivos de una entidad (los de un candidato, para sus avisos y su supresión). */
 export const documentosDeEntidad = (entityType: StoredDocument['entityType'], entityId: string) => documents.filter((d) => d.entityType === entityType && d.entityId === entityId && !d.deletedAt);

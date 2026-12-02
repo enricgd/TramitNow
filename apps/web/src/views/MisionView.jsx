@@ -8,7 +8,7 @@ import {
 import {
     Page, PageHeader, Card, SectionTitle, KpiTile, EmptyState, Notice, Button, Badge, Avatar, SearchInput,
     Select, Field, TextInput, Modal, Drawer
-, fecha, numero } from '../ui';
+, fecha, numero , hoyLocal } from '../ui';
 import { contactoDemo } from './personasDemo';
 
 // ==========================================
@@ -69,7 +69,7 @@ const INITIAL_MISIONES = [
 // ==========================================
 // UTILIDADES
 // ==========================================
-const hoyIso = () => new Date().toISOString().slice(0, 10);
+const hoyIso = () => hoyLocal();
 // Formato único de fechas de la web (ui/formato.ts)
 const fechaES = (iso) => fecha(iso);
 const diasEntre = (a, b) => Math.round((new Date(`${b}T00:00:00`) - new Date(`${a}T00:00:00`)) / 86400000);
@@ -197,7 +197,7 @@ export default function MisionView() {
                         <EmptyState icon={Briefcase} title="No hay nadie con estos filtros" action={hayFiltros && <Button onClick={limpiar}>Limpiar filtros</Button>} />
                     ) : (
                         <div className="overflow-x-auto">
-                            <table className="w-full text-left text-xs">
+                            <table className="tabla-listado w-full text-left text-xs">
                                 <thead>
                                     <tr className="border-b border-slate-200 bg-slate-50 text-[11px] text-slate-500">
                                         <th className="py-2 px-3 font-medium">Persona</th>

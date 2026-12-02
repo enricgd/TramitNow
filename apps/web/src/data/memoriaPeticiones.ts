@@ -5,7 +5,7 @@
 // Todo es ficticio. Sin efectos al cargarse (ver vite.config.ts): los datos se crean la primera vez que se usan.
 import { delay, id, newId, page } from './memoriaBase';
 import { art8Issues } from './calculoExpedientes';
-import { centroPorId, clientePorId, codigoTipoDocumento, contactoPorId, documentosDeEntidad, log } from './memoriaEmpresas';
+import { centroPorId, clientePorId, codigoTipoDocumento, contactoPorId, crearDocumentoDemo, documentosDeEntidad, log } from './memoriaEmpresas';
 import { acceptedQuotes } from './memoriaPresupuestos';
 import type { Repositories } from './repositorios';
 import {
@@ -502,6 +502,16 @@ export function memoryRequestRepositories(): Pick<Repositories, 'requests'> {
         log('request', r.id, null, 'update', 'CPD previo generado');
         // En la demo no hay PDF: este documento no existe y la pantalla lo dice al descargarlo.
         return delay({ documentId: `demo-cpd-${r.id}`, name: `CPD_previo_${r.code}.pdf` });
+      },
+      async generateCpd(requestId) {
+        const r = await registro(requestId);
+        const art8 = comprobaciones(r).filter((c) => c.field === 'art8' && c.blocking && !c.ok);
+        if (art8.length) throw new ApiError(422, 'art8_bloqueado', 'El art. 8 de la Ley 14/1994 no permite la cesión', art8.map((c) => ({ path: c.code, message: c.message })));
+        const fallan = comprobaciones(r).filter((c) => c.blocking && !c.ok);
+        if (fallan.length) throw new ApiError(409, 'cpd_incompleto', 'Faltan datos para el CPD', fallan.map((c) => ({ path: c.field ?? c.code, message: c.message })));
+        const d = crearDocumentoDemo('request', r.id, 'request_cpd', `CPD_${r.code}.pdf`);
+        log('request', r.id, null, 'update', 'CPD para firmar generado');
+        return delay({ documentId: d.id, name: d.name });
       },
       async markPreCpdSent(requestId, d = {}) {
         const r = await registro(requestId);

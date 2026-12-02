@@ -10,10 +10,10 @@ import {
     Home, UserCheck, UserPlus, DollarSign, BarChart3, Settings,
     Shield, Cpu, BookOpen, Layers2, FolderKanban, List, SquareKanban, GripVertical, Upload, Paperclip, FileSignature
 } from 'lucide-react';
-import { Page, PageHeader, Card, SectionTitle, KpiTile, EmptyState, Notice, Button, Badge, Avatar, SearchInput, Select, SelectConAlta, Field, TextInput, Interruptor, Tabs, Segmented, Modal, CargandoPagina, ErrorCarga, CAMPO , fecha, cantidad, eurosHora } from '../ui';
+import { Page, PageHeader, Card, SectionTitle, KpiTile, EmptyState, Notice, Button, Badge, Avatar, SearchInput, Select, SelectConAlta, Field, TextInput, Interruptor, Tabs, Segmented, Modal, CargandoPagina, ErrorCarga, CAMPO , fecha, cantidad, eurosHora , hoyLocal, useAvisoSinGuardar, confirmarSalida } from '../ui';
 import { DEMO } from '../modo';
 import { usePeticiones, mensajeError } from './peticiones/usePeticiones';
-import { EXPLICACION_BLOQUEO } from './peticiones/mapeo';
+import { EXPLICACION_BLOQUEO, avisosJornada, bloqueosArt8 } from './peticiones/mapeo';
 
 // Datos: usePeticiones (peticiones/usePeticiones.ts), de la API o, en la demo, de memoriaPeticiones.ts. Plazas con
 // personas, candidatos, CPD de cada persona y portales (fases 6 y 7) solo tienen datos de ejemplo en la demo.
@@ -251,7 +251,7 @@ function PipelinePeticiones({ lista, plazas, horarios, onAbrir, onMover }) {
                                     <div className="mt-1 text-xs font-medium text-slate-900 line-clamp-2">{p.puesto} · {(horarios[p.id]?.turnoNombre || '').toLowerCase()}</div>
                                     <div className="text-[11px] text-slate-500 line-clamp-1">{p.clienteNombre}</div>
                                     <div className="mt-2 flex items-center justify-between text-[11px] text-slate-500">
-                                        <span>{cubiertas} de {p.solicitados} plazas</span>
+                                        <span>{cubiertas} de {p.solicitados} {p.solicitados === 1 ? 'plaza' : 'plazas'}</span>
                                         <span>Inicio {fechaCorta(p.inicio)}</span>
                                     </div>
                                     <div className="w-full bg-slate-100 rounded-full h-1 mt-1 overflow-hidden">
@@ -270,6 +270,9 @@ function PipelinePeticiones({ lista, plazas, horarios, onAbrir, onMover }) {
         </div>
     );
 }
+
+// Pestañas de la ficha de una petición que se guardan en la URL
+const PESTANAS_URL = ['horarios', 'plazas', 'portales', 'documentos', 'auditoria'];
 
 export default function PeticionesView() {
     // Navigation
@@ -379,7 +382,7 @@ export default function PeticionesView() {
     const [declaracion, setDeclaracion] = useState(null); // { tipo, hay, contactId, fecha, canal, nota }
     const abrirDeclaracion = (tipo) => {
         const d = peticion.declaraciones?.[tipo];
-        setDeclaracion({ tipo, hay: d ? d.affirmative : false, contactId: d?.contactId || ficha?.peticion.servicio.clientSignerContactId || '', fecha: new Date().toISOString().slice(0, 10), canal: d?.channel || 'email', nota: '' });
+        setDeclaracion({ tipo, hay: d ? d.affirmative : false, contactId: d?.contactId || ficha?.peticion.servicio.clientSignerContactId || '', fecha: hoyLocal(), canal: d?.channel || 'email', nota: '' });
     };
     // Excepción del trabajo especialmente peligroso (art. 8.b), con su base
     const [excepcion, setExcepcion] = useState(null); // { base }
@@ -406,7 +409,7 @@ export default function PeticionesView() {
         const bienvenida = activo && tipo === 'empresa' && pp.bienvenidaEmpresa && !pp.bienvenidaEmpresaEnviada;
         setPortalesPropios(prev => ({
             ...prev,
-            [peticion.id]: { ...pp, [tipo]: activo, ...(bienvenida ? { bienvenidaEmpresaEnviada: new Date().toISOString().slice(0, 10) } : {}) },
+            [peticion.id]: { ...pp, [tipo]: activo, ...(bienvenida ? { bienvenidaEmpresaEnviada: hoyLocal() } : {}) },
         }));
         const nombre = tipo === 'empresa' ? 'Portal de empresas' : 'Portal de candidatos';
         showToast(activo
@@ -417,6 +420,8 @@ export default function PeticionesView() {
     // Portales & Content
     const [contenidoComun, setContenidoComun] = useState(INITIAL_CONTENIDO_COMUN);
     const [comunSavedStatus, setComunSavedStatus] = useState('Guardado'); // 'Guardado', 'Modificado', 'Guardando...'
+    // Horario o texto común sin guardar: avisa antes de recargar o de cambiar de pantalla
+    useAvisoSinGuardar(horarioChangesUnsaved || comunSavedStatus === 'Modificado');
     const [portales, setPortales] = useState([]);
 
     // Plazas y Candidatos Management State
@@ -462,11 +467,22 @@ export default function PeticionesView() {
     // Helper calculation
     const currentSchedule = useMemo(() => horarios[selectedPosId], [horarios, selectedPosId]);
     const selectedPositionObj = peticion;
+    // Lo que bloquea el art. 8 (huelga, puestos amortizados, peligroso sin excepción, cliente ETT): se avisa al proponer y confirmar
+    const art8Bloqueos = useMemo(() => (peticion ? bloqueosArt8(peticion) : []), [peticion]);
+    const seguirConArt8 = (accion) => !art8Bloqueos.length || window.confirm(`El art. 8 de la Ley 14/1994 bloquea esta petición:\n\n· ${art8Bloqueos.join('\n· ')}\n\nSu expediente no podrá quedar listo hasta resolverlo. ¿${accion} de todos modos?`);
 
     const totalHorasSemana = useMemo(() => {
         if (!currentSchedule || !currentSchedule.dias) return 0;
         return currentSchedule.dias.reduce((acc, d) => acc + (d.laborable ? Number(d.horas || 0) : 0), 0);
     }, [currentSchedule]);
+    // Avisos de la jornada (40 h por semana, 9 h al día): sustituyen al antiguo «Cumple convenio laboral» fijo
+    // Con el horario guardado, los de la API (límites de Mi ETT); mientras se edita, el mismo cálculo en la web.
+    const controlJornada = peticion?.controlJornada;
+    const limitesJornada = { dia: controlJornada?.maxDailyHours ?? 9, semana: controlJornada?.maxWeeklyHours ?? 40 };
+    const avisosHorario = useMemo(() => {
+        if (controlJornada && currentSchedule?.guardado && !horarioChangesUnsaved) return controlJornada.issues.map(i => i.message);
+        return currentSchedule?.dias ? avisosJornada(currentSchedule.dias, limitesJornada) : [];
+    }, [currentSchedule, controlJornada, horarioChangesUnsaved]);
 
     // La petición como "posición" única, para las partes que trabajan con plazas y horario
     const posActual = useMemo(() => ({ ...peticion, incorporados: cubiertasDe(plazas[peticion.id]) }), [peticion, plazas]);
@@ -524,15 +540,26 @@ export default function PeticionesView() {
         setHorarios(prev => ({ ...prev, [id]: d.horario }));
         setPeticionId(id);
         cargarSeleccion(d.peticion);
-        setActiveTab('resumen');
+        // La pestaña viene en la URL (#/peticiones/PET-…/plazas): así sobrevive a F5
+        const [, , idUrl, pestanaUrl] = window.location.hash.split('/');
+        setActiveTab(decodeURIComponent(idUrl || '') === id && PESTANAS_URL.includes(pestanaUrl) ? pestanaUrl : 'resumen');
         setHorarioChangesUnsaved(false);
         setContenidoComun(contenidoDe(d.peticion, d.horario));
         setComunSavedStatus('Guardado');
         setPortales(prev => prev.map((x, i) => ({ ...x, activo: i < p.portalesActivos })));
         setCurrentView('detalle');
-        if (window.location.hash !== `#/peticiones/${id}`) window.history.replaceState(null, '', `#/peticiones/${id}`);
+        if (window.location.hash.split('/').slice(0, 3).join('/') !== `#/peticiones/${id}`) window.history.replaceState(null, '', `#/peticiones/${id}`);
     };
+    // La URL lleva la pestaña abierta de la ficha
+    useEffect(() => {
+        if (currentView !== 'detalle' || !peticionId || !window.location.hash.startsWith('#/peticiones/')) return;
+        const destino = `#/peticiones/${peticionId}${activeTab !== 'resumen' && PESTANAS_URL.includes(activeTab) ? `/${activeTab}` : ''}`;
+        if (window.location.hash !== destino) window.history.replaceState(null, '', destino);
+    }, [currentView, peticionId, activeTab]);
     const volverAlListado = () => {
+        if (!confirmarSalida()) return;
+        setHorarioChangesUnsaved(false);
+        setComunSavedStatus('Guardado');
         setCurrentView('bandeja');
         window.history.replaceState(null, '', '#/peticiones');
     };
@@ -694,8 +721,13 @@ export default function PeticionesView() {
         pet.bolsa(peticion.perfil).then(l => setCandidatosPool(prev => [...prev, ...l.filter(c => !prev.some(x => x.id === c.id))]), () => {});
     }, [assignCandidateModal]);
     // Selección contra la API (fase 6): plazas, embudo y candidatos de la petición abierta, desde sus candidaturas
-    const cargarSeleccion = async (p = peticion) => {
+    const cargarSeleccion = async (p) => {
+        // Sin petición indicada es una recarga tras proponer, confirmar o retirar: refresca también la cabecera de la
+        // ficha (estado y plazas cubiertas), que cambia en el servidor.
+        const tras = !p;
+        p = p || peticion;
         if (seleccion || !p?._id) return;
+        if (tras) pet.abrir(p._id).then(d => d && setFicha(f => (f && f.peticion.id === d.peticion.id ? { ...f, peticion: { ...f.peticion, ...d.peticion } } : f)), () => {});
         const r = await ejecutar(() => pet.seleccionDe(p));
         if (!r) return;
         setPlazas(prev => ({ ...prev, [p.id]: r.plazas }));
@@ -711,7 +743,7 @@ export default function PeticionesView() {
         setEmbudo(prev => {
             const lista = prev[petId] || [];
             const existe = lista.some(x => x.id === candidatoId);
-            return { ...prev, [petId]: existe ? lista.map(x => (x.id === candidatoId ? { ...x, etapa } : x)) : [...lista, { id: candidatoId, etapa, fecha: new Date().toISOString().slice(0, 10) }] };
+            return { ...prev, [petId]: existe ? lista.map(x => (x.id === candidatoId ? { ...x, etapa } : x)) : [...lista, { id: candidatoId, etapa, fecha: hoyLocal() }] };
         });
     };
     // Dónde está ya ocupada una persona (en cualquier petición)
@@ -725,6 +757,7 @@ export default function PeticionesView() {
 
     const handleAssignCandidateToPlaza = async (petId, plazaId, candidato) => {
         const plaza = (plazas[petId] || []).find(p => p.id === plazaId);
+        if (!seguirConArt8('Proponer')) return;
         if (!seleccion) {
             const avisos = await ejecutar(() => pet.proponer(peticion, candidato.id, plazaId));
             if (avisos === undefined) return;
@@ -745,8 +778,9 @@ export default function PeticionesView() {
             : `${candidato.nombre} propuesto/a para la plaza ${plaza?.numero}. Confírmalo cuando responda el cliente.`);
     };
     const confirmarPlaza = async (petId, plaza) => {
+        if (!seguirConArt8('Confirmar')) return;
         if (!seleccion) {
-            if ((await ejecutar(() => pet.confirmar(plaza._applicationId).then(() => true), `Plaza ${plaza.numero} cubierta: ${plaza.nombre} confirmado/a por el cliente. Su CPD, contrato y alta llegan con Contratos y altas (fase 7).`))) cargarSeleccion();
+            if ((await ejecutar(() => pet.confirmar(plaza._applicationId).then(() => true), `Plaza ${plaza.numero} cubierta: ${plaza.nombre} confirmado/a por el cliente. Su expediente está en Contratos y altas.`))) cargarSeleccion();
             return;
         }
         cambiarPlaza(petId, plaza.id, { estado: 'cubierta', cpd: 'enviado' });
@@ -1046,7 +1080,7 @@ export default function PeticionesView() {
                                                     <div className="flex items-center justify-between gap-3 text-xs">
                                                         <span className="text-slate-600">{fechaCorta(p.inicio) || 'sin inicio'} a {fechaCorta(p.fin) || 'sin fin'}</span>
                                                         <span className="flex items-center gap-1.5 text-slate-700 whitespace-nowrap">
-                                                            {cubiertas}/{p.solicitados} plazas
+                                                            {cubiertas}/{p.solicitados} {p.solicitados === 1 ? 'plaza' : 'plazas'}
                                                             <span className="w-14 bg-slate-100 rounded-full h-1.5 overflow-hidden"><span className={`block ${pct === 100 ? 'bg-emerald-500' : 'bg-indigo-600'} h-1.5 rounded-full`} style={{ width: `${pct}%` }}></span></span>
                                                         </span>
                                                     </div>
@@ -1056,7 +1090,7 @@ export default function PeticionesView() {
                                     })}
                                 </ul>
                                 <div className="hidden md:block overflow-x-auto">
-                                    <table className="w-full text-left text-xs">
+                                    <table className="tabla-listado w-full text-left text-xs">
                                         <thead>
                                             <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-medium text-slate-500">
                                                 <th className="py-2 px-3 font-medium">Petición</th>
@@ -1100,7 +1134,7 @@ export default function PeticionesView() {
                                                                     )}
                                                                 </td>
                                                                 <td className="py-2.5 px-3">
-                                                                    <div className="text-slate-700">{cubiertas} de {p.solicitados} plazas</div>
+                                                                    <div className="text-slate-700">{cubiertas} de {p.solicitados} {p.solicitados === 1 ? 'plaza' : 'plazas'}</div>
                                                                     <div className="w-28 bg-slate-100 rounded-full h-1.5 mt-1 overflow-hidden">
                                                                         <div className={`${pct === 100 ? 'bg-emerald-500' : 'bg-indigo-600'} h-1.5 rounded-full`} style={{ width: `${pct}%` }}></div>
                                                                     </div>
@@ -1252,7 +1286,7 @@ export default function PeticionesView() {
                                                     {delPuesto.map(p => (
                                                         <div
                                                             key={p.id}
-                                                            title={`${p.id}: ${p.solicitados} plazas`}
+                                                            title={`${p.id}: ${p.solicitados} ${p.solicitados === 1 ? 'plaza' : 'plazas'}`}
                                                             style={{ width: `${(p.solicitados / escala) * 100}%` }}
                                                             className={`flex items-center justify-center border-r border-white/70 last:border-0 truncate px-1 ${p.id === peticion.id ? 'bg-indigo-600 text-white' : 'bg-indigo-200 text-indigo-900'}`}
                                                         >
@@ -1282,7 +1316,7 @@ export default function PeticionesView() {
                                                                     <div className="text-[11px] text-slate-500">{p.id}</div>
                                                                 </td>
                                                                 <td className="py-2.5 px-4 text-slate-600 whitespace-nowrap">{fechaCorta(p.inicio) || "sin inicio"} a {fechaCorta(p.fin) || "sin fin"}</td>
-                                                                <td className="py-2.5 px-4 text-slate-700 whitespace-nowrap">{p.solicitados} plazas · {plazas[p.id] ? cubiertasDe(plazas[p.id]) : p.cubiertas} cubiertas</td>
+                                                                <td className="py-2.5 px-4 text-slate-700 whitespace-nowrap">{p.solicitados} {p.solicitados === 1 ? 'plaza' : 'plazas'} · {plazas[p.id] ? cubiertasDe(plazas[p.id]) : p.cubiertas} {(plazas[p.id] ? cubiertasDe(plazas[p.id]) : p.cubiertas) === 1 ? 'cubierta' : 'cubiertas'}</td>
                                                                 <td className="py-2.5 px-4 text-right"><Badge tone={tonoEstado(p.estado)} dot>{p.estado}</Badge></td>
                                                             </tr>
                                                         );
@@ -1320,7 +1354,7 @@ export default function PeticionesView() {
                                             <div>
                                                 <SectionTitle>Plazas</SectionTitle>
                                                 <p className="text-xs text-slate-500 -mt-1">
-                                                    {cuenta(['cubierta', 'incorporada'])} cubiertas · {cuenta(['reservada'])} {cuenta(['reservada']) === 1 ? 'pendiente' : 'pendientes'} del cliente · {cuenta(['vacante', 'baja'])} por cubrir
+                                                    {cuenta(['cubierta', 'incorporada'])} {cuenta(['cubierta', 'incorporada']) === 1 ? 'cubierta' : 'cubiertas'} · {cuenta(['reservada'])} {cuenta(['reservada']) === 1 ? 'pendiente' : 'pendientes'} del cliente · {cuenta(['vacante', 'baja'])} por cubrir
                                                 </p>
                                             </div>
                                             <Button variant="primary" icon={UserPlus} disabled={!libre || !pet.puedeEditar} onClick={() => libre && setAssignCandidateModal({ posId: peticion.id, plaza: libre })}>
@@ -1340,6 +1374,15 @@ export default function PeticionesView() {
                                             </Notice>
                                             )}
                                         </div>
+                                        {art8Bloqueos.length > 0 && (
+                                            <div className="px-4 pt-3">
+                                                <Notice tone="danger" icon={AlertTriangle}>
+                                                    <div className="font-medium">El art. 8 de la Ley 14/1994 bloquea esta petición</div>
+                                                    <ul className="mt-1 list-disc pl-4 space-y-0.5">{art8Bloqueos.map(m => <li key={m}>{m}</li>)}</ul>
+                                                    <div className="mt-1 text-[11px]">Mientras siga así, el expediente de las personas no quedará listo. Se resuelve en «Contratos y altas» de la petición.</div>
+                                                </Notice>
+                                            </div>
+                                        )}
                                         <div className="overflow-x-auto mt-3">
                                             <table className="w-full text-left text-xs">
                                                 <thead>
@@ -1520,7 +1563,11 @@ export default function PeticionesView() {
                                         <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-200/80">
                                             <div className="text-[10px] font-semibold text-slate-400">Horas por semana</div>
                                             <div className="font-semibold text-indigo-600 text-base mt-0.5">{cantidad(totalHorasSemana)} h por semana</div>
-                                            <div className="text-[11px] text-emerald-600 font-medium">Cumple convenio laboral</div>
+                                            {avisosHorario.length ? (
+                                                <div className="text-[11px] text-amber-700 font-medium space-y-0.5">{avisosHorario.map((a) => <div key={a}>{a}</div>)}</div>
+                                            ) : (
+                                                <div className="text-[11px] text-slate-500">Dentro de {cantidad(limitesJornada.semana)} h por semana y {cantidad(limitesJornada.dia)} h al día. Revisa lo que diga el convenio.</div>
+                                            )}
                                         </div>
                                         <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-200/80">
                                             <div className="text-[10px] font-semibold text-slate-400">Estado</div>
@@ -2477,16 +2524,16 @@ export default function PeticionesView() {
                                     <div className="font-semibold text-slate-900 truncate">{candidatoFichaModal.email}</div>
                                 </div>
                                 <div>
-                                    <span className="text-[10px] font-semibold text-slate-400">Puntaje Matching</span>
+                                    <span className="text-[10px] font-semibold text-slate-400">Puntuación de encaje</span>
                                     <div className="font-semibold text-emerald-600">{candidatoFichaModal.scoring}% afinidad</div>
                                 </div>
                             </div>
                             <div>
-                                <span className="text-[10px] font-semibold text-slate-400">Puesto y Experiencia</span>
+                                <span className="text-[10px] font-semibold text-slate-400">Puesto y experiencia</span>
                                 <p className="mt-0.5 text-slate-800 font-medium">{candidatoFichaModal.experiencia}</p>
                             </div>
                             <div>
-                                <span className="text-[10px] font-semibold text-slate-400">Acreditaciones y Carnets</span>
+                                <span className="text-[10px] font-semibold text-slate-400">Acreditaciones y carnés</span>
                                 <p className="mt-0.5 text-slate-800 font-medium">{candidatoFichaModal.carnets}</p>
                             </div>
                             <div className="p-3 bg-indigo-50 border border-indigo-100 rounded-xl text-indigo-900">
@@ -2827,6 +2874,14 @@ export default function PeticionesView() {
                         <Button variant="danger" disabled={!cancelar.motivo.trim()} onClick={() => moverPeticion(cancelar.id, 'Cancelada', cancelar.motivo.trim())}>Cancelar petición</Button>
                     </>}
                 >
+                    {(() => {
+                        const n = peticiones.find(x => x.id === cancelar.id)?.cubiertas || 0;
+                        return n > 0 && (
+                            <div className="mb-3"><Notice tone="warning" icon={AlertTriangle}>
+                                {n === 1 ? 'Hay 1 persona confirmada' : `Hay ${n} personas confirmadas`} en esta petición, con su expediente en «Contratos y altas». Cancelar la petición no anula sus contratos ni sus altas: revísalos después.
+                            </Notice></div>
+                        );
+                    })()}
                     <Field label="Motivo">
                         <TextInput value={cancelar.motivo} onChange={(e) => setCancelar(c => ({ ...c, motivo: e.target.value }))} placeholder="Por ejemplo: el cliente aplaza la campaña" autoFocus />
                     </Field>
@@ -2918,7 +2973,7 @@ export default function PeticionesView() {
                                         </div>
 
                                         <div>
-                                            <h4 className="font-semibold text-slate-900 text-[10px] text-slate-400">Funciones Principales</h4>
+                                            <h4 className="font-semibold text-slate-900 text-[10px] text-slate-400">Funciones principales</h4>
                                             <pre className="mt-1 font-sans whitespace-pre-wrap leading-relaxed text-slate-700">{c.funciones}</pre>
                                         </div>
 
@@ -2928,7 +2983,7 @@ export default function PeticionesView() {
                                         </div>
 
                                         <div className="bg-indigo-50/70 p-3.5 rounded-xl border border-indigo-100">
-                                            <div className="font-semibold text-indigo-950">Condiciones y Salario</div>
+                                            <div className="font-semibold text-indigo-950">Condiciones y salario</div>
                                             <p className="text-indigo-800 text-[11px] mt-0.5">{c.condiciones}</p>
                                         </div>
 
@@ -2984,7 +3039,7 @@ export default function PeticionesView() {
                                 }}
                                 className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-300 text-white rounded-xl text-xs font-semibold transition"
                             >
-                                {syncStep < 4 ? 'Procesando Envíos...' : 'Aceptar y Finalizar'}
+                                {syncStep < 4 ? 'Procesando Envíos...' : 'Aceptar y finalizar'}
                             </button>
                   </>}
                 >
@@ -3093,7 +3148,7 @@ function EditPortalForm({ portal, commonContent, onSave, onCancel }) {
             <div className="p-6 overflow-y-auto space-y-4 text-xs flex-1">
                 <div>
                     <div className="flex items-center justify-between mb-1">
-                        <label className="font-semibold text-slate-700">Título de Publicación</label>
+                        <label className="font-semibold text-slate-700">Título de publicación</label>
                         <span className={`text-[10px] font-semibold px-2 py-0.5 rounded ${
                             isFieldCustom('titulo') ? 'bg-indigo-100 text-indigo-700' : 'bg-slate-100 text-slate-500'
                         }`}>
@@ -3110,7 +3165,7 @@ function EditPortalForm({ portal, commonContent, onSave, onCancel }) {
 
                 <div>
                     <div className="flex items-center justify-between mb-1">
-                        <label className="font-semibold text-slate-700">Descripción Específica</label>
+                        <label className="font-semibold text-slate-700">Descripción específica</label>
                         <span className={`text-[10px] font-semibold px-2 py-0.5 rounded ${
                             isFieldCustom('descripcion') ? 'bg-indigo-100 text-indigo-700' : 'bg-slate-100 text-slate-500'
                         }`}>

@@ -394,7 +394,7 @@ const positionFields = {
   vacationDaysType: z.enum(['naturales', 'laborables']),
   people: z.number().int().min(1).max(100000),
   hoursPerPerson: z.number().min(0).max(100000),
-  hourlyRate: z.number().min(0).max(10000).nullable().openapi({ description: 'Tarifa ofertada (€/h). null: la sugerida' }),
+  hourlyRate: z.number().positive('La tarifa tiene que ser mayor que 0').max(10000).nullable().openapi({ description: 'Tarifa ofertada (€/h, mayor que 0). null: la sugerida' }),
   margin: MarginSchema.nullable().openapi({ description: 'null: el del presupuesto' }),
   costs: z.array(PositionCostSchema).max(30).refine(uniqueCodes, { message: 'Códigos repetidos' }),
   extras: z.array(ExtraSchema).max(30).refine(uniqueCodes, { message: 'Códigos repetidos' }),
@@ -795,10 +795,10 @@ async function currentPosition(tx: Tx, tenantId: string, positionId: string) {
 const ReviewCheckSchema = z
   .object({
     code: z.enum(['client', 'contact', 'contact_email', 'sales_rep', 'valid_until', 'positions', 'rate', 'rate_below_cost',
-      'below_agreement', 'margin']),
+      'below_agreement', 'margin', 'minimum_wage']),
     path: z.string().openapi({ description: 'Campo que hay que corregir (para «Corregir»): clientId, positions.0.hourlyRate...' }),
     ok: z.boolean(),
-    kind: z.enum(['error', 'approval']).openapi({ description: 'error: impide enviar; approval: hace falta la aprobación del margen' }),
+    kind: z.enum(['error', 'approval', 'warning']).openapi({ description: 'error: impide enviar; approval: hace falta la aprobación del margen; warning: solo avisa' }),
     message: z.string(),
   })
   .openapi('QuoteReviewCheck');
@@ -824,6 +824,11 @@ async function reviewVersion(tx: Tx, tenantId: string, versionId: string): Promi
   const checks: ReviewCheck[] = [];
   const add = (code: ReviewCheck['code'], path: string, ok: boolean, message: string, kind: ReviewCheck['kind'] = 'error') =>
     checks.push({ code, path, ok, kind, message });
+  // Salario mínimo interprofesional vigente (L4): en €/h con las horas de referencia de la jornada completa [verificar].
+  const [smi] = await tx<{ hour: number | null; annual: number | null }[]>`
+    select (m).annual_amount::float8 / (m).reference_annual_hours::float8 as hour, (m).annual_amount::float8 as annual
+    from (select private.minimum_wage_at(current_date) as m) x
+  `;
   add('client', 'clientId', Boolean(q?.clientId), q?.clientId ? 'Empresa elegida' : 'Falta la empresa');
   add('contact', 'contactId', Boolean(v.contactId), v.contactId ? 'Contacto elegido' : 'Falta el contacto que recibe el presupuesto');
   if (v.contactId) add('contact_email', 'contactId', Boolean(v.contactEmail), v.contactEmail ? 'El contacto tiene email' : 'El contacto no tiene email');
@@ -843,6 +848,13 @@ async function reviewVersion(tx: Tx, tenantId: string, versionId: string): Promi
       const ok = !issues.includes('salary_below_agreement') && !issues.includes('extra_below_agreement');
       add('below_agreement', `positions.${i}.annualBaseSalary`, ok,
         ok ? `«${p.name}»: salario de convenio o superior` : `«${p.name}»: salario por debajo del convenio (no se puede enviar)`);
+    }
+    if (smi?.hour && p.calculation) {
+      const ok = p.calculation.salaryHour >= smi.hour - 0.005;
+      add('minimum_wage', `positions.${i}.annualBaseSalary`, ok,
+        ok ? `«${p.name}»: salario igual o superior al SMI`
+          : `«${p.name}»: ${p.calculation.salaryHour.toFixed(2)} €/h, por debajo del salario mínimo interprofesional (${smi.hour.toFixed(2)} €/h; ${smi.annual} €/año)`,
+        'warning');
     }
     if (q?.minMargin !== null && q?.minMargin !== undefined) {
       const below = issues.includes('margin_below_minimum');
@@ -1166,6 +1178,19 @@ export const quotes = createRouter()
         requireCostsAccess(ctx, body, ['costs']);
         const v = await findVersion(tx, ctx.tenantId, id);
         requireEditable(v);
+        // Sin convenio en el cuerpo, el del cliente (B4): el del centro si solo tiene uno con convenio; si no, el de la empresa.
+        if (body.collectiveAgreementId === undefined) {
+          const [inh] = await tx<{ agreementId: string | null }[]>`
+            select coalesce(
+              (select min(cc.client_agreement_id::text)::uuid from public.client_centers cc
+               where cc.tenant_id = q.tenant_id and cc.client_id = q.client_id and cc.deleted_at is null and cc.client_agreement_id is not null
+               having count(distinct cc.client_agreement_id) = 1),
+              c.default_agreement_id) as agreement_id
+            from public.quotes q left join public.clients c on c.tenant_id = q.tenant_id and c.id = q.client_id
+            where q.tenant_id = ${ctx.tenantId} and q.id = ${v.quoteId}
+          `;
+          if (inh?.agreementId) body.collectiveAgreementId = inh.agreementId;
+        }
         const cols = await positionColumns(tx, ctx.tenantId, v, body, null);
         const [order] = await tx<{ next: number }[]>`
           select coalesce(max(sort_order) + 1, 0)::int as next from public.quote_positions
@@ -1330,12 +1355,20 @@ export const quotes = createRouter()
     },
   )
   .openapi(
-    versionActionWithBody('approve', 'Aprobar el margen', `Requiere \`${APPROVE}\`. Queda quién y cuándo.`, NotesBody),
+    versionActionWithBody('approve', 'Aprobar el margen',
+      `Requiere \`${APPROVE}\`. Queda quién y cuándo. Quien pidió la aprobación solo puede aprobarla con el motivo en \`notes\` (422 si no).`, NotesBody),
     async (c) => {
       const { id } = c.req.valid('param');
       const { notes } = c.req.valid('json');
       const version = await withTenant(c, { permission: APPROVE }, async (tx, ctx) => {
         requireEditable(await findVersion(tx, ctx.tenantId, id));
+        const [req] = await tx<{ requestedBy: string | null }[]>`
+          select approval_requested_by as requested_by from public.quote_versions where tenant_id = ${ctx.tenantId} and id = ${id}
+        `;
+        if (req?.requestedBy === ctx.userId && !notes?.trim()) {
+          throw new ApiError(422, 'validacion', 'Has pedido tú la aprobación: para aprobarla tú, indica el motivo',
+            [{ path: 'notes', message: 'Motivo obligatorio' }]);
+        }
         await tx`
           update public.quote_versions
           set approval_status = 'approved', approval_notes = coalesce(${notes ?? null}, approval_notes)

@@ -315,7 +315,8 @@ export function usePresupuestos() {
     const r = await repos.quoteVersions.review(v._versionId);
     return r.checks.map((c) => ({
       ok: c.ok,
-      tipo: c.kind === 'error' ? 'error' : 'aprobacion',
+      // warning (p. ej. salario bajo el SMI): solo avisa; no impide enviar ni pide aprobación
+      tipo: c.kind === 'error' ? 'error' : c.kind === 'warning' ? 'aviso' : 'aprobacion',
       texto: c.message,
       pestana: c.path.startsWith('positions') ? 'posiciones' : 'empresa',
     }));
@@ -477,7 +478,14 @@ export function usePresupuestos() {
   );
 
   const error = cat.error ?? lista.error;
+  /** Datos de la ETT (la sociedad del presupuesto) para la propuesta al cliente: nombre, CIF y n.º de autorización. */
+  const datosEtt = useCallback(async (companyId: string) => {
+    const [empresa, legal] = await Promise.all([repos.companies.get(companyId).catch(() => null), repos.companyLegal.get(companyId).then((x) => x.legal, () => null)]);
+    return { nombre: empresa?.name ?? '', cif: empresa?.taxId ?? '', autorizacion: legal?.ettAuthorizationNumber ?? '' };
+  }, []);
+
   return {
+    datosEtt,
     crearPeticiones,
     estado: c && lista.data ? ('listo' as const) : error ? ('error' as const) : ('cargando' as const),
     error: error ? mensajeError(error) : undefined,

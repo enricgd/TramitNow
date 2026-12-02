@@ -82,6 +82,8 @@ export function errorBody(code: ErrorCode, message: string, details?: Validation
 
 /** Mensajes propios de algunas unicidades; el resto de duplicados dicen "código duplicado". */
 const uniqueMessages: Record<string, string> = {
+  applications_request_id_candidate_id_key: 'Esa persona ya tiene una candidatura en esta petición',
+  applications_one_slot_uniq: 'Esa persona ya ocupa una plaza en otra petición',
   clients_tenant_company_tax_id_uniq: 'Ya existe un cliente con ese NIF en la sociedad',
   client_contacts_main_uniq: 'El cliente ya tiene un contacto principal',
   contribution_accounts_tenant_code_uniq: 'Ese CCC ya está dado de alta',

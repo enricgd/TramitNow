@@ -46,7 +46,8 @@ export type EttActiva = {
   /** Mensaje para mostrar si no se ha podido cargar. */
   error?: string;
   reintentar: () => void;
-  ett?: { siglas: string; nombre: string };
+  /** `nombre` es la razón social; `comercial`, el nombre comercial (o la razón social si no tiene). */
+  ett?: { siglas: string; nombre: string; comercial: string };
   /** ETT a las que puede cambiar (si hay más de una, la cabecera muestra el selector). */
   etts: { id: string; nombre: string }[];
   ettId?: string;
@@ -64,7 +65,7 @@ export function useEttActiva(): EttActiva {
     cargando: loading,
     error: error?.message,
     reintentar: reload,
-    ett: tenant ? { siglas: siglas(tenant.tradeName || tenant.legalName), nombre: tenant.legalName } : undefined,
+    ett: tenant ? { siglas: siglas(tenant.tradeName || tenant.legalName), nombre: tenant.legalName, comercial: tenant.tradeName || tenant.legalName } : undefined,
     etts: (me?.tenants ?? []).map((t) => ({ id: t.id, nombre: t.legalName })),
     ettId: tenant?.id,
     cambiarEtt,

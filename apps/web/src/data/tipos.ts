@@ -823,7 +823,7 @@ export type QuoteReview = {
   needsApproval: boolean;
   approvalStatus: QuoteApprovalStatus | null;
   minMarginPercent: number | null;
-  checks: { code: string; path: string; ok: boolean; kind: 'error' | 'approval'; message: string }[];
+  checks: { code: string; path: string; ok: boolean; kind: 'error' | 'approval' | 'warning'; message: string }[];
 };
 export type QuoteCreate = QuoteVersionInput & { clientId?: string | null; branchId?: string | null };
 
@@ -1029,6 +1029,8 @@ export type ServiceRequest = ServiceRequestSummary &
     risksDocument?: { documentId: string; name: string } | null;
     /** Fase 7: art. 8 de la Ley 14/1994 (cliente ETT, peligroso, huelga, puestos amortizados). */
     art8?: RequestArt8;
+    /** Jornada frente a los límites de la ETT (Mi ETT maxDailyHours / maxWeeklyHours, art. 34 ET o convenio). Solo avisa. */
+    scheduleCheck?: { ok: boolean; maxDailyHours: number; maxWeeklyHours: number; issues: { code: 'daily_hours' | 'weekly_hours'; message: string }[] };
     /** Fase 7: CPD firmado por la empresa usuaria (registro a mano). Paso «CPD» de los expedientes. */
     cpdSigned?: { signedAt: string; documentId: string; documentName: string | null; recordedByName: string | null; recordedAt: string } | null;
   };
@@ -1464,6 +1466,8 @@ export type HiringFileFacets = {
   complete: number;
   cancelled: number;
   missingByStep: Record<HiringStepId, number>;
+  /** Abiertos sin el CPD firmado (a mano o en la app); no cuenta las declaraciones del art. 8. */
+  cpdUnsigned?: number;
   /** Empiezan en 7 días o menos y no están listos. */
   startingSoonNotReady: number;
 };
@@ -1536,6 +1540,8 @@ export type SignatureRequest = {
   cancelledAt: string | null;
   cancelReason: string | null;
   signers: SignatureSigner[];
+  /** Avisos (CPD: el periodo de la petición ya ha terminado o no cubre el inicio de algún expediente). */
+  warnings?: string[];
   /** Solo en la ficha (get). */
   evidence?: SignatureEvidence[];
 };
@@ -1583,6 +1589,10 @@ export type PublicSignature = {
   signedDocumentAvailable?: boolean;
   /** Resumen para el paso 2 (pedido al backend; si no viene, solo el título). */
   summary?: { clientName: string | null; positionName: string | null; startDate: string | null; endDate: string | null } | null;
+  /** En la sesión de este navegador ya se ha abierto el documento (hace falta para firmar). */
+  documentViewed?: boolean;
+  /** Caducidad de la sesión de este navegador (30 min desde /verify). */
+  sessionExpiresAt?: string | null;
   /** Solo en la demo: los 4 últimos del documento de ejemplo. */
   demoHint?: string | null;
 };

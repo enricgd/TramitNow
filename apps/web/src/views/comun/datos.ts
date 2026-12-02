@@ -8,10 +8,38 @@ export function mensajeError(e: unknown): string {
     // Un campo que la pantalla ya usa y la API todavía no tiene (la API rechaza las llaves que no conoce).
     const desconocidas = e.details?.map((d) => d.message.match(/^Llaves? desconocidas?: (.+)$/)?.[1]).filter(Boolean);
     if (desconocidas?.length) return `Disponible próximamente: la API aún no admite ${desconocidas.join(', ')}`;
-    const campos = e.details?.map((d) => `${d.path}: ${d.message}`).join('; ');
-    return campos ? `${e.message} (${campos})` : e.message;
+    const campos = [...new Set(e.details?.map((d) => { const n = nombreCampo(d.path); return n ? `${n}: ${d.message}` : d.message; }))].join('; ');
+    // Sin nombres técnicos entre paréntesis («… la sucursal (branchId)»)
+    const mensaje = e.message.replace(/\s*\([a-z]+[A-Z][A-Za-z]*\)/g, '');
+    return campos ? `${mensaje} (${campos})` : mensaje;
   }
   return e instanceof Error ? e.message : String(e);
+}
+
+// Nombre en español de los campos que devuelve la API en los errores (endDate → «Fecha de fin»). Un campo que no
+// está aquí no se nombra: mejor solo el mensaje que un nombre técnico.
+const CAMPOS: Record<string, string> = {
+  startDate: 'Fecha de inicio', endDate: 'Fecha de fin', branchId: 'Sucursal', clientId: 'Empresa', contactId: 'Contacto',
+  name: 'Nombre', legalName: 'Razón social', tradeName: 'Nombre comercial', taxId: 'CIF o NIF', email: 'Email', phone: 'Teléfono',
+  postalCode: 'Código postal', address: 'Dirección', firstName: 'Nombre', lastName: 'Apellidos', documentNumber: 'Número de documento',
+  positionsCount: 'Plazas', shiftName: 'Turno', schedule: 'Horario', breakMinutes: 'descanso', start: 'entrada', end: 'salida',
+  hours: 'horas', validUntil: 'Fecha de validez', hourlyRate: 'Tarifa', salary: 'Salario', reason: 'Motivo', cancelReason: 'Motivo',
+  useCase: 'Supuesto de contratación', useCaseJustification: 'Justificación del supuesto', responsibleUserId: 'Responsable',
+  conditions: 'Condiciones', positions: 'Puestos', notes: 'Notas', iban: 'IBAN', ssNumber: 'Número de la Seguridad Social',
+};
+const DIAS = ['lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado', 'domingo'];
+function nombreCampo(ruta: string): string | null {
+  const partes = String(ruta ?? '').split('.').filter(Boolean);
+  if (!partes.length) return null;
+  // schedule.0.breakMinutes → «Horario, lunes: descanso»
+  if (partes[0] === 'schedule') {
+    const dia = /^\d+$/.test(partes[1] ?? '') ? DIAS[Number(partes[1])] : undefined;
+    const campo = partes[2] ? CAMPOS[partes[2]] : undefined;
+    return ['Horario', [dia, campo].filter(Boolean).join(': ')].filter(Boolean).join(', ');
+  }
+  const ultimo = [...partes].reverse().find((x) => !/^\d+$/.test(x)) ?? '';
+  const n = CAMPOS[ultimo];
+  return n ? n.charAt(0).toUpperCase() + n.slice(1) : null;
 }
 
 export const esError = (e: unknown, code: string) => e instanceof ApiError && e.code === code;

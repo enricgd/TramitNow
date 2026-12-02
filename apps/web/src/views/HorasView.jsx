@@ -9,7 +9,7 @@ import {
 import {
     Page, PageHeader, Card, SectionTitle, KpiTile, EmptyState, Notice, Button, IconButton, Badge, Avatar,
     SearchInput, Select, Field, TextInput, Modal, Drawer, Tabs
-, fecha, cantidad } from '../ui';
+, fecha, cantidad , hoyLocal } from '../ui';
 import { SUCURSALES, SUCURSALES_USUARIO, veVariasSucursales, sucursalDeCliente, sucursal } from './sucursalesDemo';
 
 // ==========================================
@@ -115,7 +115,7 @@ const MAX_HORAS_DIA = 9;
 // ==========================================
 // UTILIDADES
 // ==========================================
-const hoyIso = () => new Date().toISOString().slice(0, 10);
+const hoyIso = () => hoyLocal();
 // Formato único de fechas de la web (ui/formato.ts)
 const fechaES = (iso) => fecha(iso);
 const ddmm = (iso) => fechaES(iso).slice(0, 5);
@@ -541,7 +541,7 @@ export default function HorasView() {
 
                     <Card className="overflow-hidden">
                         <div className="overflow-x-auto">
-                            <table className="w-full text-left text-xs">
+                            <table className="tabla-listado w-full text-left text-xs">
                                 <thead>
                                     <tr className="border-b border-slate-200 bg-slate-50 text-[11px] text-slate-500">
                                         <th className="py-2 px-3 font-medium min-w-[180px]">Persona</th>

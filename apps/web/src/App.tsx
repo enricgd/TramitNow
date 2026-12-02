@@ -1,4 +1,5 @@
-import { useEffect, useState, type ComponentType } from 'react';
+import { useEffect, useRef, useState, type ComponentType } from 'react';
+import { confirmarSalida } from './ui/salida';
 import {
   LayoutDashboard,
   Inbox,
@@ -100,8 +101,20 @@ function currentId() {
 export default function App({ user, onSignOut }: { user: CurrentUser; onSignOut: () => void }) {
   const [active, setActive] = useState(currentId);
 
+  const activeRef = useRef(active);
+  activeRef.current = active;
   useEffect(() => {
-    const onHash = () => setActive(currentId());
+    let ultimo = window.location.hash;
+    const onHash = () => {
+      const siguiente = currentId();
+      // Cambiar de pantalla con cambios sin guardar: se pregunta y, si no, se vuelve a la URL de antes
+      if (siguiente !== activeRef.current && !confirmarSalida()) {
+        window.history.replaceState(null, '', ultimo);
+        return;
+      }
+      ultimo = window.location.hash;
+      setActive(siguiente);
+    };
     window.addEventListener('hashchange', onHash);
     return () => window.removeEventListener('hashchange', onHash);
   }, []);
@@ -138,7 +151,7 @@ export default function App({ user, onSignOut }: { user: CurrentUser; onSignOut:
 function Sidebar({ active }: { active: string }) {
   return (
     <aside className="w-56 bg-slate-900 text-slate-300 flex-col shrink-0 select-none border-r border-slate-800 hidden md:flex">
-      <div className="p-3 text-[11px] uppercase tracking-wider text-slate-400 font-semibold">Módulos Principales</div>
+      <div className="p-3 text-[11px] uppercase tracking-wider text-slate-400 font-semibold">Módulos principales</div>
       <nav className="flex-1 px-2 space-y-0.5 overflow-y-auto text-xs">
         {NAV.filter((s) => !s.pie).map((section, i) => (
           <SidebarSection key={i} section={section} active={active} />

@@ -700,6 +700,22 @@ Las rutas públicas no leen tablas: llaman a funciones `security definer` que re
 `signature_complete`. Un contrato o un CPD firmados así cuentan como firmados en los expedientes (lo calcula la API).
 Permisos: `signatures.manage` (admin y laboral) y `signatures.sign_ett` (admin).
 
+## Arreglos del QA del 02/12/2026
+
+Migraciones `20261202000100_signature_sessions.sql`, `20261202000200_qa_legal.sql` y
+`20261202000300_qa_validations.sql` (informe en `docs/qa/2026-12-02-qa-demo.md`). Tests: `db/tests/22_firma.sql`,
+`db/tests/23_qa.sql` y los de la API.
+
+- Firma: la identificación es del navegador (`signature_signers.session_hash`, 30 min) y para firmar hace falta haber
+  abierto el documento en esa sesión. El CPD se firma solo sobre el tipo `request_cpd`; no se piden dos firmas de lo ya
+  firmado.
+- `tenants`: `max_daily_hours` (9), `max_weekly_hours` (40), `production_contract_max_months` (6) y
+  `contract_communication_day_kind` (naturales u hábiles) [verificar].
+- `minimum_wages`: SMI global por fecha de vigencia (2025: 16.576 €/año; añadir el de 2026 al publicarse [verificar]).
+- Formas de pago a 90 días desactivadas (Ley 15/2010). NIF/CIF/NIE de clientes con control y código postal español de 5
+  cifras (al crear o cambiar). La petición pasa a «Cubierta» al cubrir todas sus plazas y la persona confirmada a «No
+  disponible».
+
 ## Probar en local
 
 Requisitos: Docker Desktop. No hace falta `psql` en el Mac.

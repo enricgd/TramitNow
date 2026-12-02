@@ -96,6 +96,21 @@ export function normalizeSchedule(days: ScheduleDay[]): { days: ScheduleDayWithH
 }
 
 /** Problemas del horario (para la validación de la API). */
+/** Jornada (L3): horas ordinarias al día y a la semana frente a los límites de la ETT (art. 34 ET o convenio). */
+export function workingTimeIssues(days: ScheduleDayWithHours[], weeklyHours: number, limits: { maxDailyHours: number; maxWeeklyHours: number }) {
+  const names = ['lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado', 'domingo'];
+  const out: { code: 'daily_hours' | 'weekly_hours'; message: string }[] = [];
+  for (const d of days) {
+    if (d.working && d.hours > limits.maxDailyHours + 0.001) {
+      out.push({ code: 'daily_hours', message: `El ${names[d.weekday - 1]} suma ${d.hours} h: más de ${limits.maxDailyHours} h ordinarias al día` });
+    }
+  }
+  if (weeklyHours > limits.maxWeeklyHours + 0.001) {
+    out.push({ code: 'weekly_hours', message: `${weeklyHours} h a la semana: más de ${limits.maxWeeklyHours} h de promedio` });
+  }
+  return out;
+}
+
 export function scheduleIssues(days: ScheduleDay[]): string[] {
   const issues: string[] = [];
   const seen = new Set<number>();

@@ -64,10 +64,10 @@ class ApiFailure extends Error {
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Json = any;
-async function api(method: string, path: string, body?: unknown): Promise<Json> {
+async function api(method: string, path: string, body?: unknown, extraHeaders: Record<string, string> = {}): Promise<Json> {
   const res = await fetch(`${API_URL}${path}`, {
     method,
-    headers: { Authorization: `Bearer ${session.access_token}`, ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}) },
+    headers: { Authorization: `Bearer ${session.access_token}`, ...extraHeaders, ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}) },
     body: body !== undefined ? JSON.stringify(body) : undefined,
   });
   const text = await res.text();
@@ -174,7 +174,7 @@ async function catalogs(ctx: Ctx) {
   // Convenio del personal de estructura (Mi ETT → Datos legales): solo cambia lo que se envía.
   await put(`/v1/companies/${ctx.companyId}/legal`, { staffAgreementId: ctx.agreement['ETT-EST'] });
   const payment: Record<string, string> = {};
-  for (const name of ['Transferencia a 30 días', 'Transferencia a 60 días', 'Recibo SEPA a 30 días', 'Confirming a 90 días']) {
+  for (const name of ['Transferencia a 30 días', 'Transferencia a 60 días', 'Recibo SEPA a 30 días', 'Confirming a 60 días']) {
     payment[name] = (await post('/v1/catalog-items', { type: 'payment_method', name })).id;
   }
   return payment;
@@ -192,7 +192,7 @@ interface ClientDef {
 
 const CLIENTS: ClientDef[] = [
   {
-    code: 'CLI-001', legalName: 'Trans-Logística Ibérica Norte, S.L.', tradeName: 'TransLog Norte', taxId: 'B00000101', branch: 'BIZKAIA',
+    code: 'CLI-001', legalName: 'Trans-Logística Ibérica Norte, S.L.', tradeName: 'TransLog Norte', taxId: 'B00001016', branch: 'BIZKAIA',
     sector: '52', agreement: 'LOG-BI', email: 'contacto@translog-norte.example', phone: '+34 944 000 101',
     activity: 'Operador logístico: almacenaje, preparación de pedidos y distribución regional',
     address: { street: 'Polígono Industrial Artunduaga, Pabellón 14', postalCode: '48970', city: 'Basauri', municipalityCode: '48015', provinceCode: '48' },
@@ -207,7 +207,7 @@ const CLIENTS: ClientDef[] = [
     billing: { method: 'Transferencia a 60 días', days: 60, layout: 'by_concept', risk: 30000 },
   },
   {
-    code: 'CLI-002', legalName: 'Manufacturas Metálicas del Henares, S.A.', tradeName: 'MetalHenares', taxId: 'A00000102', branch: 'MADRID',
+    code: 'CLI-002', legalName: 'Manufacturas Metálicas del Henares, S.A.', tradeName: 'MetalHenares', taxId: 'A00001024', branch: 'MADRID',
     sector: '25', agreement: 'METAL-M', email: 'info@metalhenares.example', phone: '+34 918 000 102',
     activity: 'Calderería, soldadura y mecanizado de piezas metálicas',
     address: { street: 'C/ del Torno 8', postalCode: '28806', city: 'Alcalá de Henares', municipalityCode: '28005', provinceCode: '28' },
@@ -218,10 +218,10 @@ const CLIENTS: ClientDef[] = [
       { name: 'Alfonso Serrano Gil', position: 'Director financiero', email: 'aserrano@metalhenares.example', phone: '+34 600 000 122', roles: ['billing', 'management'], main: true, quotes: true },
       { name: 'Rosa Llorente Vidal', position: 'Responsable de personas', email: 'rllorente@metalhenares.example', phone: '+34 600 000 125', roles: ['hr'], signs: 125 },
     ],
-    billing: { method: 'Confirming a 90 días', days: 60, layout: 'by_concept', risk: 50000 },
+    billing: { method: 'Confirming a 60 días', days: 60, layout: 'by_concept', risk: 50000 },
   },
   {
-    code: 'CLI-003', legalName: 'Mediterránea Agrícola y Envasado, S.L.', tradeName: 'AgroMediterráneo', taxId: 'B00000103', branch: 'BARCELONA',
+    code: 'CLI-003', legalName: 'Mediterránea Agrícola y Envasado, S.L.', tradeName: 'AgroMediterráneo', taxId: 'B00001032', branch: 'BARCELONA',
     sector: '10', agreement: 'AGRO-MU', email: 'info@agromediterranea.example', phone: '+34 968 000 103',
     activity: 'Envasado y expedición de cítricos y hortalizas',
     address: { street: 'Carretera del Palmar km 3', postalCode: '30120', city: 'Murcia', municipalityCode: '30030', provinceCode: '30' },
@@ -234,7 +234,7 @@ const CLIENTS: ClientDef[] = [
     billing: { method: 'Recibo SEPA a 30 días', days: 30, layout: 'by_person' },
   },
   {
-    code: 'CLI-004', legalName: 'Hostelería & Eventos Premium BCN, S.L.', tradeName: 'Premium Events BCN', taxId: 'B00000104', branch: 'BARCELONA',
+    code: 'CLI-004', legalName: 'Hostelería & Eventos Premium BCN, S.L.', tradeName: 'Premium Events BCN', taxId: 'B00001040', branch: 'BARCELONA',
     sector: '56', agreement: 'HOST-CAT', email: 'rrhh@premiumeventsbcn.example', phone: '+34 932 000 104',
     activity: 'Catering y servicio de sala para congresos, hoteles y eventos',
     address: { street: 'Passeig de Gràcia 112, 4º', postalCode: '08008', city: 'Barcelona', municipalityCode: '08019', provinceCode: '08' },
@@ -250,7 +250,7 @@ const CLIENTS: ClientDef[] = [
     billing: { method: 'Transferencia a 30 días', days: 30, layout: 'by_person' },
   },
   {
-    code: 'CLI-005', legalName: 'Supermercados Ejemplo del Cantábrico, S.L.', tradeName: 'Super Ejemplo', taxId: 'B00000105', branch: 'BIZKAIA',
+    code: 'CLI-005', legalName: 'Supermercados Ejemplo del Cantábrico, S.L.', tradeName: 'Super Ejemplo', taxId: 'B00001057', branch: 'BIZKAIA',
     sector: '47', agreement: 'COM-BI', email: 'personas@superejemplo.example', phone: '+34 944 000 105',
     activity: 'Cadena de supermercados de proximidad',
     address: { street: 'Alameda de Ejemplo 22', postalCode: '48011', city: 'Bilbao', municipalityCode: '48020', provinceCode: '48' },
@@ -264,7 +264,7 @@ const CLIENTS: ClientDef[] = [
     billing: { method: 'Recibo SEPA a 30 días', days: 30, layout: 'by_person', risk: 20000 },
   },
   {
-    code: 'CLI-006', legalName: 'Distribuciones Farmacéuticas Centro, S.A.', tradeName: 'DisFarma Centro', taxId: 'A00000106', branch: 'MADRID',
+    code: 'CLI-006', legalName: 'Distribuciones Farmacéuticas Centro, S.A.', tradeName: 'DisFarma Centro', taxId: 'A00001065', branch: 'MADRID',
     sector: '46', agreement: null, email: 'operaciones@disfarma.example', phone: '+34 910 000 106',
     activity: 'Distribución mayorista de productos farmacéuticos',
     address: { street: 'Av. de la Industria de Ejemplo 40', postalCode: '28823', city: 'Coslada', municipalityCode: null, provinceCode: '28' },
@@ -276,7 +276,7 @@ const CLIENTS: ClientDef[] = [
     ],
   },
   {
-    code: 'CLI-007', legalName: 'Limpiezas Integrales Muestra, S.L.', tradeName: 'Limpiezas Muestra', taxId: 'B00000107', branch: 'MADRID',
+    code: 'CLI-007', legalName: 'Limpiezas Integrales Muestra, S.L.', tradeName: 'Limpiezas Muestra', taxId: 'B00001073', branch: 'MADRID',
     sector: '81', agreement: null, status: 'prospect', email: 'info@limpiezasmuestra.example', phone: '+34 910 000 107',
     activity: 'Limpieza de oficinas y naves industriales',
     address: { street: 'C/ de Muestra 15', postalCode: '28045', city: 'Madrid', municipalityCode: '28079', provinceCode: '28' },
@@ -777,8 +777,11 @@ async function demoSignatures(ctx: Ctx, reqs: Record<string, { id: string }>) {
   const carlos = await fileOf('carretillas', 'Carlos Gómez Ibarra');
   const done = await ask(carlos, 'Carlos Gomez');
   const id = await get(`/v1/candidates/${carlos.candidateId}/sensitive?fields=idDocument`);
-  const pub = (method: string, suffix: string, body?: unknown) => api(method, `/v1/public/signatures/${done.token}${suffix}`, body);
-  await pub('POST', '/verify', { code: (id.idDocument.number as string).slice(-4) });
+  // La identificación vale para este «navegador»: la sesión va en la cabecera X-Signature-Session.
+  let browser: Record<string, string> = {};
+  const pub = (method: string, suffix: string, body?: unknown) => api(method, `/v1/public/signatures/${done.token}${suffix}`, body, browser);
+  const verified = await pub('POST', '/verify', { code: (id.idDocument.number as string).slice(-4) });
+  browser = { 'X-Signature-Session': verified.sessionToken };
   const view = await pub('GET', '');
   await pub('GET', '/document');
   await pub('POST', '/sign', { acceptedText: view.acceptanceText, documentSha256: view.documentSha256 });
