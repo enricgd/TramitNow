@@ -24,10 +24,13 @@
 		respond 404
 	}
 
-	# Demo de la web, protegida con usuario y contraseña mientras no se enseñe.
+	# Demo de la web, protegida con usuario y contraseña mientras no se enseñe. Desde la red de casa no se pide (el
+	# navegador de la app de Claude no muestra la ventana de usuario y contraseña); el login de la app sigue igual.
+	# Caddy ve la IP real de quien llega de internet (el router no la cambia), así que desde fuera se pide siempre.
 	@demo host demo.{$DOMAIN}
 	handle @demo {
-		basic_auth {
+		@fuera not remote_ip private_ranges
+		basic_auth @fuera {
 			{$DEMO_USER} {$DEMO_PASSWORD_HASH}
 		}
 		root * /srv/demo
